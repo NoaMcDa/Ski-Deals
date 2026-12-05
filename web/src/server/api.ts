@@ -385,7 +385,9 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
         const q = new URL(req.url).searchParams;
         const start = q.get('start');
         if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new HttpError(400, 'Not a date');
-        return json(200, await dealsView(party, deals, start ? (start as IsoDate) : q.get('deals') !== '0'));
+        // The progress request a page sends when it opens also brings the search's summary up to date.
+        const progressOnly = !start && q.get('deals') === '0';
+        return json(200, await dealsView(party, deals, start ? (start as IsoDate) : !progressOnly, progressOnly));
       }
       // Runs the next few searches. The browser calls this until nothing is pending.
       // With ?deals=0 it answers with the progress only, which keeps a long search light.
