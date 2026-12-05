@@ -20,3 +20,16 @@ Finds ski deals in France and compares ready-made packages against trips you ass
 - **Shortlist:** options that fit every member's dates and budget, ranked by fewest "no" votes, then vote score, then price. If nothing fits everyone, it shows the options that fit the most members and who each one leaves out.
 
 Run the tests with `cd web && npm ci && npm test`.
+
+## Web app
+
+`web/` is a React + TypeScript app (Vite) built on the Party logic in `web/src/lib`. It runs entirely in the browser: Parties are saved in localStorage, deals are generated from sample offers (`web/src/app/deals.ts`), and "Viewing as" in the top bar lets one person act as each member.
+
+```
+cd web
+npm install --legacy-peer-deps
+npm run dev      # http://localhost:5173
+npm test
+```
+
+Screens: create or edit a Party (date window, trip length, destinations, ski-in/ski-out preference, departure airport, package suppliers, budget ranges), fill in your dates and budget, the admin overview, the vote, the deal finder and a side-by-side comparison.
