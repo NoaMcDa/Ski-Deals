@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ils, span, long } from '../app/format';
-import { bookingsText, liftText, PARTS, type Deal } from '../app/deals';
+import { airlineOf, bookingList, bookingsText, includedText, liftText, PARTS, quoteText, type Deal } from '../app/deals';
+import { Icon } from '../app/ResortArt';
 import { toggleCompare } from '../app/store';
 import { useDeals, useParty } from '../app/useParty';
 
@@ -16,7 +17,7 @@ export default function Compare() {
       <main className="page">
         <h1>Nothing to compare yet</h1>
         <p className="help">Pick up to 3 deals with “Add to comparison”.</p>
-        <Link className="btn primary" to={`/p/${id}/deals`}>Go to the deals</Link>
+        <Link viewTransition className="btn primary" to={`/p/${id}/deals`}>Go to the deals</Link>
       </main>
     );
   }
@@ -33,11 +34,11 @@ export default function Compare() {
       <div className="between" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <div className="stack-4">
           <div className="eyebrow">{s.title} · from {s.departureAirport === 'TLV' ? 'Tel Aviv' : s.departureAirport} · per person</div>
-          <h1 style={{ fontSize: 32 }}>Compare {deals.length} {deals.length === 1 ? 'option' : 'options'}</h1>
+          <h1>Compare {deals.length} {deals.length === 1 ? 'option' : 'options'}</h1>
         </div>
         <div className="legend" style={{ fontSize: 13 }}>
-          <span><span className="swatch" style={{ background: '#E2F0E8', border: '1px solid #1B6B45', width: 12, height: 12 }} />Best in the row</span>
-          <span><span className="swatch" style={{ background: '#FBEFE4', width: 12, height: 12 }} />Add-on, not in the package</span>
+          <span><span className="swatch" style={{ background: 'var(--ok-soft)', border: '1px solid var(--ok)', width: 12, height: 12 }} />Best in the row</span>
+          <span><span className="swatch" style={{ background: 'var(--glow-soft)', width: 12, height: 12 }} />Add-on, not in the package</span>
         </div>
       </div>
       <div className="table-wrap">
@@ -52,7 +53,7 @@ export default function Compare() {
                       <span className={`tag ${d.isPackage ? 'pkg' : 'self'}`}>{d.isPackage ? 'Package' : 'Self-assembled'}</span>
                       {d.badges.map((b) => <span key={b} className="tag badge">{b}</span>)}
                     </span>
-                    <span style={{ fontSize: 17, fontWeight: 600 }}>{d.name}</span>
+                    <span className="num" style={{ fontSize: 18, fontWeight: 700 }}>{d.name}</span>
                     <span className="help" style={{ fontWeight: 400 }}>{d.resort.name}, {d.resort.country} · {d.offer.lodging} · {span(d.start, d.end)}</span>
                   </div>
                 </th>
@@ -68,7 +69,13 @@ export default function Compare() {
             </tr>
             <tr>
               <th scope="row" className="muted">Package price</th>
-              {deals.map((d) => <td key={d.id} className={d.isPackage ? undefined : 'muted'}>{d.isPackage ? ils(d.base) : 'No package'}</td>)}
+              {deals.map((d) => (
+                <td key={d.id} className={d.isPackage ? undefined : 'muted'}>
+                  {d.isPackage ? ils(d.base) : 'No package'}
+                  {d.isPackage && <span className="sub">For {includedText(d)}</span>}
+                  {d.isPackage && d.offer.quote && <span className="sub">{quoteText(d.offer.quote, view.rates.perUnit[d.offer.quote.currency])}</span>}
+                </td>
+              ))}
             </tr>
             {PARTS.map((label, i) => (
               <tr key={label}>
@@ -76,15 +83,17 @@ export default function Compare() {
                 {deals.map((d) => {
                   const p = d.parts[i]!;
                   if (p.included) return <td key={d.id} className="inc">Included</td>;
-                  if (!d.isPackage) return <td key={d.id}>{ils(p.price)} · {p.source}</td>;
-                  return <td key={d.id} className="addon">+{ils(p.price)} · {p.source}</td>;
+                  const airline = airlineOf(p);
+                  const from = <span className="sub">{airline ? `${airline}, booked on ${p.source}` : p.source}</span>;
+                  if (!d.isPackage) return <td key={d.id}>{ils(p.price)}{from}</td>;
+                  return <td key={d.id} className="addon">+{ils(p.price)}{from}</td>;
                 })}
               </tr>
             ))}
             <tr className="section"><th scope="row" colSpan={deals.length + 1}>Beyond price</th></tr>
             <tr>
-              <th scope="row">Distance to lift</th>
-              {deals.map((d) => <td key={d.id} className={best(d.offer.liftM !== null && d.offer.liftM === minLift)}>{d.offer.liftM === null ? 'Not stated' : d.offer.liftM === 0 ? liftText(d) : `${d.offer.liftM} m`}</td>)}
+              <th scope="row">Distance to the slopes</th>
+              {deals.map((d) => <td key={d.id} className={best(d.offer.liftM !== null && d.offer.liftM === minLift)}>{liftText(d, d.website)}</td>)}
             </tr>
             <tr>
               <th scope="row">Cancellation</th>
@@ -93,6 +102,20 @@ export default function Compare() {
             <tr>
               <th scope="row">Separate bookings</th>
               {deals.map((d) => <td key={d.id} className={best(d.bookings === minBookings)}>{bookingsText(d)}</td>)}
+            </tr>
+            <tr>
+              <th scope="row">Where to book</th>
+              {deals.map((d) => (
+                <td key={d.id}>
+                  <div className="links">
+                    {bookingList(d).map((b) => b.url ? (
+                      <a key={b.label} className="book-link" href={b.url} target="_blank" rel="noopener noreferrer">
+                        {b.label}: {b.estimate ? `look on ${b.site}` : b.site}<Icon name="out" size={14} />
+                      </a>
+                    ) : <span key={b.label} className="book-none">{b.label}: buy at the resort</span>)}
+                  </div>
+                </td>
+              ))}
             </tr>
             <tr>
               <th scope="row">Snow outlook</th>
@@ -110,7 +133,7 @@ export default function Compare() {
         </table>
       </div>
       <p className="small muted">Live prices in shekels per person for {view.people} sharing, converted at the rates of {long(view.rates.date)}. “Estimate” means no site gave a price for that part.</p>
-      <Link className="btn" to={`/p/${id}/deals`} style={{ alignSelf: 'flex-start' }}>Back to the deals</Link>
+      <Link viewTransition className="btn" to={`/p/${id}/deals`} style={{ alignSelf: 'flex-start' }}>Back to the deals</Link>
     </main>
   );
 }

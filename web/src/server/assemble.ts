@@ -8,7 +8,7 @@
  * is marked as an estimate, so a reader can always tell a fetched price from a guess.
  */
 import { addDays, SUPPLIERS_BY_ID, type IsoDate, type PartySettings } from '../lib';
-import { isSkiIn, PARTS, type Deal, type Part, type PartLabel } from '../app/deals';
+import { isSkiIn, PARTS, type Deal, type Part, type PartLabel, type Quote } from '../app/deals';
 import { RESORTS_BY_ID } from '../app/resorts';
 import { RESORT_AIRPORT, type Currency, type PartKey, type SearchQuery, type SourceOffer } from './sources/types';
 
@@ -79,6 +79,13 @@ export function assembleDeals(
 ): Deal[] {
   const ils = (o: SourceOffer) => o.pricePerPerson * (rates[o.currency] ?? NaN);
   const eur = rates.EUR;
+  // How many people each offer was priced for, so a card can show "total ÷ people = each".
+  const sharedBy = new Map<SourceOffer, number>();
+  for (const b of batches) for (const o of b.offers) sharedBy.set(o, b.q.adults);
+  const quoteOf = (o: SourceOffer): Quote => {
+    const n = sharedBy.get(o);
+    return { currency: o.currency, perPerson: o.pricePerPerson, ...(o.partyPrice && n ? { total: o.partyPrice, sharedBy: n } : {}) };
+  };
   const out: Deal[] = [];
   const seen = new Set<string>();
 
@@ -129,12 +136,12 @@ export function assembleDeals(
               // A package's parts are inside its price; self-assembled lodging carries its own price.
               return isPackage
                 ? { label, included: true, price: 0, source: '', estimate: false }
-                : { label, included: false, price: round10(price), source: m.name, estimate: false, title: o.title, url: o.url };
+                : { label, included: false, price: round10(price), source: m.name, estimate: false, title: o.title, url: o.url, quote: quoteOf(o) };
             }
             const live = cheapest.get(k);
             if (live) {
               return { label, included: false, price: round10(live.ils), source: meta[live.offer.source]?.name ?? live.offer.source,
-                estimate: false, title: live.offer.title, url: live.offer.url };
+                estimate: false, title: live.offer.title, url: live.offer.url, quote: quoteOf(live.offer) };
             }
             if (k === 'lodging' || !Number.isFinite(eur)) {
               complete = false;
@@ -157,7 +164,7 @@ export function assembleDeals(
               id, source: sourceId, supplierId: m.supplierId ?? null, resortId: resort.id, title: o.title,
               lodging: o.lodging ? `${o.title}, ${o.lodging}` : o.title,
               liftM: o.liftM ?? null, cancelDays: null, cancelText: o.cancelText ?? 'Cancellation terms are on the site',
-              url: o.url, ...(note ? { note } : {}),
+              url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}),
             },
             resort,
             start: dealStart,

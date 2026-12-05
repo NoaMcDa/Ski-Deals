@@ -138,6 +138,8 @@ async function search(q: SearchQuery, ctx: SourceContext): Promise<SourceOffer[]
         currency: 'EUR',
         url: link.startsWith('https://') ? link : SITE,
         note: `"From" price per person, based on ${basis}.`,
+        // The hotel's description on the card sometimes says "ski in\out".
+        ...(/ski[- ]?in\s*[\\/&,-]*\s*(?:ski[- ]?)?out/i.test(card.text) ? { liftM: 0 } : {}),
       });
     }
     if (cards.length < PAGE_SIZE) break;

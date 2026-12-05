@@ -106,7 +106,7 @@ async function search(q: SearchQuery, ctx: SourceContext): Promise<SourceOffer[]
       title: `Club Med ${club.name}`,
       lodging: 'hotel, all inclusive',
       includes: ['flight', 'transfer', 'lodging', 'liftPass', 'food'],
-      pricePerPerson: Math.round(hit.total / q.adults),
+      pricePerPerson: Math.round(hit.total / q.adults), partyPrice: hit.total,
       currency: 'EUR',
       url: `${SITE}/r/${club.slug}?${params}`,
       note: `Total for ${q.adults} divided by ${q.adults}, cheapest room${hit.room.title ? ` (${hit.room.title})` : ''}. Ski lessons included, rental gear not.`,

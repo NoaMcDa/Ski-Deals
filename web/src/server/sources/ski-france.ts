@@ -72,7 +72,7 @@ function toOffer(card: HTMLElement, q: SearchQuery): SourceOffer | null {
     title,
     lodging: kind ? `self-catered ${kind}` : undefined,
     includes: ['lodging'],
-    pricePerPerson: Math.round((amount / q.adults) * 100) / 100,
+    pricePerPerson: Math.round((amount / q.adults) * 100) / 100, partyPrice: amount,
     currency: 'GBP',
     url: new URL(href, SITE).toString(),
     // The card's filter classes: "ski-in-ski-out" or "direct-access-to-ski-pistes".

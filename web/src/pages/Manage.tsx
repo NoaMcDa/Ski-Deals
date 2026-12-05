@@ -4,7 +4,36 @@ import { addDays, isComplete, rangeLabel } from '../lib';
 import { dayOfMonth, ils, ilsK, long, runsText, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import { useParty } from '../app/useParty';
-import { monthsOf, WEEKDAYS } from './Member';
+import { ConstraintsEditor, monthsOf, WEEKDAYS } from './Member';
+
+/** The member's own dates and budget on the Overview: a summary that opens into the editor in place. */
+function MyConstraints() {
+  const { party, me } = useParty();
+  const complete = isComplete(me);
+  const [editing, setEditing] = useState(!complete);
+  const free = party.freeDays(me.id);
+  const ranges = party.settings.priceRanges;
+  const budget = [...me.priceRangePicks].sort((a, b) => a - b).map((i) => ranges[i]).filter((r) => !!r).map((r) => rangeLabel(r!)).join(', ');
+  return (
+    <section className="card focus" aria-labelledby="mine">
+      <div className="between" style={{ alignItems: 'center' }}>
+        <div className="stack-4" style={{ gap: 2 }}>
+          <h2 id="mine">Your dates and budget</h2>
+          {!complete && <span className="help">Mark when you can go and what you can spend. You can change it later.</span>}
+        </div>
+        {complete && !editing && !party.locked && <button type="button" className="btn sm" onClick={() => setEditing(true)}>Edit</button>}
+      </div>
+      {editing ? (
+        <ConstraintsEditor bare onSaved={() => setEditing(false)} {...(complete ? { onCancel: () => setEditing(false) } : {})} />
+      ) : (
+        <div className="grid2" style={{ gap: 8 }}>
+          <div className="tile"><span className="k">You can go</span><span className="v">{free.size ? runsText(free) : 'No free days'}</span></div>
+          <div className="tile"><span className="k">Your budget per person</span><span className="v">{budget}</span></div>
+        </div>
+      )}
+    </section>
+  );
+}
 
 export default function Manage() {
   const { id, view, party, me, isAdmin, act, busy, error } = useParty();
@@ -44,7 +73,7 @@ export default function Manage() {
           <h1 style={{ fontSize: 26 }}>{s.title}</h1>
           <div className="help" style={{ fontSize: 14 }}>{done.length} of {members.length} members have filled in</div>
         </div>
-        {isAdmin && <Link className="btn ghost" to={`/p/${id}/edit`}>Edit</Link>}
+        {isAdmin && <Link viewTransition className="btn ghost" to={`/p/${id}/edit`}>Edit</Link>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
 
@@ -70,9 +99,7 @@ export default function Manage() {
         </section>
       )}
 
-      {!isComplete(me) && (
-        <Link className="btn primary big" to={`/p/${id}/me`}>Fill in your dates and budget</Link>
-      )}
+      <MyConstraints />
 
       <div className="card dark" style={{ gap: 14 }}>
         <div className="grid2" style={{ gap: 12 }}>
@@ -93,7 +120,7 @@ export default function Manage() {
             <span className="small muted">{done.length ? `The range all ${done.length} picked` : 'Waiting for members'}</span>
           </div>
         </div>
-        <div className="wrap" style={{ paddingTop: 12, borderTop: '1px solid #2E3E4D' }}>
+        <div className="wrap" style={{ paddingTop: 12, borderTop: '1px solid var(--night-line)' }}>
           <span className="pill">From {s.departureAirport === 'TLV' ? 'Tel Aviv' : s.departureAirport}</span>
           <span className="pill">{s.destinationCountries.length ? s.destinationCountries.join(', ') : 'Anywhere in Europe'}</span>
           <span className="pill">{s.packageSuppliers.length} package suppliers</span>
@@ -122,7 +149,7 @@ export default function Manage() {
               <span className="small" style={{ fontWeight: 600 }}>{e.votes.yes} {e.votes.yes === 1 ? 'vote' : 'votes'}</span>
             </div>
           ))}
-          <Link className="btn primary" to={`/p/${id}/vote`}>Go to the vote</Link>
+          <Link viewTransition className="btn primary" to={`/p/${id}/vote`}>Go to the vote</Link>
         </section>
       )}
 
@@ -150,9 +177,9 @@ export default function Manage() {
           </div>
         ))}
         <div className="legend">
-          <span><span className="swatch" style={{ background: '#1B6B45', width: 12, height: 12 }} />All {done.length}</span>
-          <span><span className="swatch" style={{ background: '#CFE6D8', width: 12, height: 12 }} />All but one</span>
-          <span><span className="swatch" style={{ border: '1px solid #C3CDD7', width: 10, height: 10 }} />Fewer</span>
+          <span><span className="swatch" style={{ background: 'var(--ok)', width: 12, height: 12 }} />All {done.length}</span>
+          <span><span className="swatch" style={{ background: 'var(--ok-mid)', width: 12, height: 12 }} />All but one</span>
+          <span><span className="swatch" style={{ border: '1px solid var(--field)', width: 10, height: 10 }} />Fewer</span>
         </div>
       </section>
 
@@ -229,7 +256,7 @@ export default function Manage() {
             )}
           </div>
         ))}
-        <Link className="btn" to={`/p/${id}/deals`}>{isAdmin ? 'Find deals to add' : 'See the deals'}</Link>
+        <Link viewTransition className="btn" to={`/p/${id}/deals`}>{isAdmin ? 'Find deals to add' : 'See the deals'}</Link>
       </section>
 
       {isAdmin && pending.length > 0 && !party.votingOpen && (
@@ -239,10 +266,10 @@ export default function Manage() {
         <button className="btn primary big" disabled={busy} onClick={() => act({ type: 'startVote' })}>Lock constraints and start the vote</button>
       )}
       {isAdmin && party.votingOpen && (
-        <button className="btn dark big" style={{ background: '#fff' }}
+        <button className="btn dark big" style={{ background: 'var(--surface)' }}
           disabled={busy} onClick={() => act({ type: 'closeVote' })}>Close the vote</button>
       )}
-      {!isAdmin && party.votingOpen && <Link className="btn primary big" to={`/p/${id}/vote`}>Vote on where and when</Link>}
+      {!isAdmin && party.votingOpen && <Link viewTransition className="btn primary big" to={`/p/${id}/vote`}>Vote on where and when</Link>}
       <p className="small muted">Window {long(s.windowStart)} – {long(s.windowEnd)}.</p>
     </main>
   );

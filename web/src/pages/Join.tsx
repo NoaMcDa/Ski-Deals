@@ -71,7 +71,7 @@ export function Waiting({ view }: { view: PartyView }) {
         </p>
         <button className="btn" onClick={check} disabled={checking}>{checking ? 'Checking…' : 'Check now'}</button>
       </section>
-      <Link className="btn ghost" to="/">Go to your Parties</Link>
+      <Link viewTransition className="btn ghost" to="/">Go to your Parties</Link>
     </main>
   );
 }

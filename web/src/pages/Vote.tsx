@@ -54,7 +54,7 @@ export default function VotePage() {
         ))}
       </div>
 
-      {cards.length === 0 && <p className="help">No trip options yet. <Link to={`/p/${id}/deals`}>See the deals</Link>.</p>}
+      {cards.length === 0 && <p className="help">No trip options yet. <Link viewTransition to={`/p/${id}/deals`}>See the deals</Link>.</p>}
 
       {cards.map(({ o, resort, voters, fit, deals, mine }) => {
         const allCan = fit.counted > 0 && fit.canGo === fit.counted;
@@ -118,7 +118,7 @@ export default function VotePage() {
       <div className="dock">
         <div className="dock-inner">
           <span>You voted for {myCount} {myCount === 1 ? 'option' : 'options'}</span>
-          <Link className="btn" to={`/p/${id}`}>Done</Link>
+          <Link viewTransition className="btn" to={`/p/${id}`}>Done</Link>
         </div>
       </div>
     </main>

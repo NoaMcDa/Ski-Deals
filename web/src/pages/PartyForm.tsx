@@ -43,7 +43,7 @@ export default function PartyForm() {
       <main className="page">
         <h1>Only the admin can edit this Party</h1>
         <p className="help">Ask {view.summary.adminName} if something needs to change.</p>
-        <Link className="btn" to={`/p/${id}`}>Back to the Party</Link>
+        <Link viewTransition className="btn" to={`/p/${id}`}>Back to the Party</Link>
       </main>
     );
   }
@@ -82,10 +82,10 @@ export default function PartyForm() {
       const clean = validateSettings(s);
       if (editing && id) {
         await act(id, { type: 'updateSettings', settings: clean });
-        navigate(`/p/${id}`);
+        navigate(`/p/${id}`, { viewTransition: true });
       } else {
         const newId = await createParty(adminName.trim(), clean);
-        navigate(`/p/${newId}?created=1`);
+        navigate(`/p/${newId}?created=1`, { viewTransition: true });
       }
     } catch (err) {
       if (err instanceof PartyError || err instanceof ApiError) {
@@ -181,7 +181,7 @@ export default function PartyForm() {
         <div className="stack">
           <div className="label">Flying from</div>
           <div className="card" style={{ flexDirection: 'row', alignItems: 'center', padding: '12px 14px', borderRadius: 12 }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1D5A9E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 16l20-6-3-2-6 2-6-6-2 1 4 6-5 2-2-2-1 1z" /><path d="M3 20h18" /></svg>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 16l20-6-3-2-6 2-6-6-2 1 4 6-5 2-2-2-1 1z" /><path d="M3 20h18" /></svg>
             <span className="stack-4" style={{ flex: 1, gap: 2 }}>
               <span style={{ fontSize: 15, fontWeight: 600 }}>{ap.city}</span>
               <span className="help">{ap.name}</span>
@@ -208,7 +208,7 @@ export default function PartyForm() {
             {available.filter((x) => x.market === 'europe').map(supplierRow)}
           </div>
           <label className="card" style={{ flexDirection: 'row', gap: 12, padding: '12px 14px', cursor: 'pointer' }}>
-            <input type="checkbox" style={{ width: 20, height: 20, accentColor: '#1D5A9E', margin: '2px 0 0', flex: 'none' }}
+            <input type="checkbox" style={{ width: 20, height: 20, accentColor: 'var(--primary)', margin: '2px 0 0', flex: 'none' }}
               checked={s.includeSelfAssembled} onChange={() => set({ includeSelfAssembled: !s.includeSelfAssembled })} />
             <span className="stack-4" style={{ flex: 1 }}>
               <span className="row" style={{ gap: 8, fontSize: 15, fontWeight: 600 }}>Also build trips myself <span className="tag self">Self-assembled</span></span>
@@ -243,13 +243,13 @@ export default function PartyForm() {
         <div className="stack">
           <div className="label">What each member fills in</div>
           <div className="card flush">
-            <div className="check-ok"><Check size={18} color="#1B6B45" />Days they can go, as an available list or an unavailable list</div>
-            <div className="check-ok"><Check size={18} color="#1B6B45" />Which of your budget ranges work for them</div>
+            <div className="check-ok"><Check size={18} color="var(--ok)" />Days they can go, as an available list or an unavailable list</div>
+            <div className="check-ok"><Check size={18} color="var(--ok)" />Which of your budget ranges work for them</div>
           </div>
         </div>
 
         <button type="submit" className="btn primary big" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save and get invite link'}</button>
-        {editing && <Link className="btn ghost" to={`/p/${id}`}>Cancel</Link>}
+        {editing && <Link viewTransition className="btn ghost" to={`/p/${id}`}>Cancel</Link>}
       </form>
     </main>
   );

@@ -92,7 +92,7 @@ function parseProducts(body: unknown, q: SearchQuery): SourceOffer[] {
         title: p.name.trim(),
         lodging: (x.name ?? '').trim() || undefined,
         includes: food ? [...parts, 'food'] : [...parts],
-        pricePerPerson, currency: 'GBP', url,
+        pricePerPerson, partyPrice: x.pricePerLogement, currency: 'GBP', url,
         liftM: dists.length ? Math.min(...dists) : undefined,
         cancelText: x.cancelationUntil && x.cancelationUntil >= today ? `free cancellation until ${x.cancelationUntil}` : undefined,
         note: `${x.skipass ?? 6}-day lift pass${parts.includes('gear') ? ' and ski hire' : ''}; room sleeps ${x.capacity}, price shared by ${q.adults}`,

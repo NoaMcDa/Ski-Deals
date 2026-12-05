@@ -14,7 +14,7 @@ export function PartyInvite({ info: s, admin }: { info: InviteInfo; admin: strin
     <div className="card dark" style={{ gap: 6 }}>
       <div className="eyebrow">Party invite · admin: {admin}</div>
       <h1 style={{ fontSize: 24 }}>{s.title}</h1>
-      {s.description && <p style={{ fontSize: 14, lineHeight: 1.45, color: '#E2E8EE' }}>{s.description}</p>}
+      {s.description && <p style={{ fontSize: 14, lineHeight: 1.45, color: 'var(--on-night-soft)' }}>{s.description}</p>}
       <div className="wrap" style={{ marginTop: 6 }}>
         <span className="pill">Flying from {s.departureAirport === 'TLV' ? 'Tel Aviv' : s.departureAirport}</span>
         <span className="pill">{countries}</span>
@@ -41,16 +41,18 @@ export function monthsOf(days: IsoDate[]): { key: string; title: string; cells: 
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export default function MemberPage() {
-  const { id, party, me, act, busy, error } = useParty();
-  const navigate = useNavigate();
+/**
+ * The calendar and the budget picks of the member using this browser, with a Save button.
+ * On its own page it is two cards; `bare` drops the cards so it can sit inside another section.
+ */
+export function ConstraintsEditor({ bare = false, onSaved, onCancel }: { bare?: boolean; onSaved?: () => void; onCancel?: () => void }) {
+  const { party, me, act, busy, error } = useParty();
   const window = useMemo(() => party.windowDays(), [party]);
   const [mode, setMode] = useState<DateMode>(me.dateMode ?? 'whitelist');
   // Start from what the member saved; a new member starts with every day available.
   const [marked, setMarked] = useState<Set<IsoDate>>(() =>
     me.dateMode ? new Set(me.markedDates) : new Set(window));
   const [picks, setPicks] = useState<Set<number>>(() => new Set(me.priceRangePicks));
-  const [saved, setSaved] = useState(false);
   const admin = party.members.get(party.adminId)?.name ?? '';
   const ranges = party.settings.priceRanges;
 
@@ -69,7 +71,6 @@ export default function MemberPage() {
     if (next.has(d)) next.delete(d);
     else next.add(d);
     setMarked(next);
-    setSaved(false);
   }
 
   function togglePick(i: number) {
@@ -77,7 +78,6 @@ export default function MemberPage() {
     if (next.has(i)) next.delete(i);
     else next.add(i);
     setPicks(next);
-    setSaved(false);
   }
 
   const pickList = [...picks].sort((a, b) => a - b);
@@ -91,18 +91,13 @@ export default function MemberPage() {
 
   async function save() {
     const ok = await act({ type: 'setConstraints', mode, dates: [...marked], picks: [...picks] });
-    if (ok) {
-      setSaved(true);
-      navigate(party.votingOpen ? `/p/${id}/vote` : `/p/${id}`);
-    }
+    if (ok) onSaved?.();
   }
 
+  const part = bare ? 'editor-part' : 'card';
   return (
-    <main className="page">
-      <PartyInvite info={party.settings} admin={admin} />
-      <div className="eyebrow">Filling in as <b>{me.name}</b>.</div>
-
-      <section className="card" aria-labelledby="when">
+    <>
+      <section className={part} aria-labelledby="when">
         <h2 id="when">When can you go?</h2>
         <div className="segmented" role="radiogroup" aria-label="How to mark days">
           <button type="button" role="radio" aria-checked={mode === 'whitelist'} onClick={() => switchMode('whitelist')}>Days I can go</button>
@@ -132,14 +127,14 @@ export default function MemberPage() {
           </div>
         ))}
         <div className="legend">
-          <span><span className="swatch" style={{ background: mode === 'whitelist' ? '#1B6B45' : '#E2F0E8' }} />Counts as available</span>
-          <span><span className="swatch" style={{ border: '1px solid #8A9AAA', background: '#fff', width: 12, height: 12 }} />Not available</span>
+          <span><span className="swatch" style={{ background: mode === 'whitelist' ? 'var(--ok)' : 'var(--ok-soft)' }} />Counts as available</span>
+          <span><span className="swatch" style={{ border: '1px solid var(--field-strong)', background: 'var(--surface)', width: 12, height: 12 }} />Not available</span>
           <span>Tap a day to switch it</span>
         </div>
         {available.length > 0 && <p className="small muted">You can go: {runsText(available)}</p>}
       </section>
 
-      <section className="card" aria-labelledby="spend">
+      <section className={part} aria-labelledby="spend">
         <h2 id="spend">What can you spend per person?</h2>
         <p className="help">{admin} set these ranges for the full trip. Pick every range you would be happy with.</p>
         <div className="stack">
@@ -154,7 +149,7 @@ export default function MemberPage() {
             );
           })}
         </div>
-        <div className="between" style={{ paddingTop: 4, borderTop: '1px solid #E6EBF0' }}>
+        <div className="between" style={{ paddingTop: 4, borderTop: '1px solid var(--line-soft)' }}>
           <span className="help">Your budget</span>
           <span className="num" style={{ fontSize: 18, fontWeight: 700 }}>{budgetLabel}</span>
         </div>
@@ -162,8 +157,23 @@ export default function MemberPage() {
       </section>
 
       {error && <div className="error" role="alert">{error}</div>}
-      {saved && <div className="notice">Saved.</div>}
-      <button className="btn primary big" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save my dates and budget'}</button>
+      <div className="row">
+        {onCancel && <button type="button" className="btn ghost big" style={{ width: 'auto', flex: 'none' }} onClick={onCancel} disabled={busy}>Cancel</button>}
+        <button type="button" className="btn primary big" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save my dates and budget'}</button>
+      </div>
+    </>
+  );
+}
+
+export default function MemberPage() {
+  const { id, party, me } = useParty();
+  const navigate = useNavigate();
+  const admin = party.members.get(party.adminId)?.name ?? '';
+  return (
+    <main className="page">
+      <PartyInvite info={party.settings} admin={admin} />
+      <div className="eyebrow">Filling in as <b>{me.name}</b>.</div>
+      <ConstraintsEditor onSaved={() => navigate(party.votingOpen ? `/p/${id}/vote` : `/p/${id}`, { viewTransition: true })} />
       <p className="small muted">Window: {short(party.settings.windowStart)} to {long(party.settings.windowEnd)}, {party.settings.tripNights}-night trip.</p>
     </main>
   );

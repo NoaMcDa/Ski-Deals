@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import source from './sunweb';
+import source, { slopeFrom } from './sunweb';
 import { SourceError } from './types';
 import { replay } from './testing';
 import body from './fixtures/sunweb.json?raw';
@@ -20,6 +20,19 @@ describe('sunweb', () => {
     expect(call.url).toContain('City%5B0%5D=1215');
     expect(call.url).toContain('contextItemId=6c9cd880-6368-4729-8a1e-84710df166cf');
     expect(call.url).toContain('Participants%5B0%5D%5B1%5D');
+  });
+
+  it('reads the way to the slopes from the selling points', async () => {
+    const offers = await source.search(q, replay([pageRec, { match: 'GetSearchResponse', body }]));
+    expect(offers.map((o) => [o.title, o.liftM, o.slopeText])).toEqual([
+      ['Montivas Lodge', undefined, 'Close to the slopes'],
+      ['Casa Letizia', 150, 'Just 150m from the ski lift'],
+      ['Hotel Intermonti', 0, 'Ski-in, ski-out access'],
+    ]);
+    expect(slopeFrom(['Great skiing', 'Ski school just 200m away', 'Large wellness centre of 1000 m²', '100m from Belle Plagne center'])).toEqual({});
+    expect(slopeFrom(['Slopes just 200m away'])).toEqual({ liftM: 200, slopeText: 'Slopes just 200m away' });
+    expect(slopeFrom(['Ski-in/ski-out for maximum skiing convenience']).liftM).toBe(0);
+    expect(slopeFrom(undefined)).toEqual({});
   });
 
   it('returns [] for a resort it does not sell', async () => {
