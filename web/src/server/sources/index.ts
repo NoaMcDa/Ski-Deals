@@ -1,11 +1,17 @@
-/** Every site the app searches for deals. Add a source here once its adapter and tests exist. */
+/**
+ * Every site the app searches for deals. Add a source here once its adapter and tests exist.
+ *
+ * Not listed: pierre-vacances.ts. It works from Node, but the site's bot protection (Akamai)
+ * answers 403 to every request from the Cloudflare Workers runtime, whatever the headers, so
+ * it can only be used from a job that runs outside Workers.
+ */
 import alps2alps from './alps2alps';
 import clubmed from './clubmed';
 import googleFlights from './google-flights';
 import issta from './issta';
+import kiwi from './kiwi';
 import liftpass3Vallees from './liftpass-3vallees';
 import liftpassParadiski from './liftpass-paradiski';
-import pierreVacances from './pierre-vacances';
 import skiFrance from './ski-france';
 import skideal from './skideal';
 import skiset from './skiset';
@@ -21,9 +27,9 @@ export const SOURCES: readonly Source[] = [
   sunweb,
   ucpa,
   travelski,
-  pierreVacances,
   skiFrance,
   googleFlights,
+  kiwi,
   alps2alps,
   liftpass3Vallees,
   liftpassParadiski,
