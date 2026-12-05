@@ -191,18 +191,55 @@ export function sortDeals(deals: Deal[], sort: DealSort): Deal[] {
     (sort === 'lift' ? lift(a) - lift(b) : 0) || a.total - b.total || a.start.localeCompare(b.start));
 }
 
-/** Start dates to search: the ones that fit everyone, else Saturdays that fit the window. */
-export function candidateStarts(party: Party, limit = 3): IsoDate[] {
-  let starts = party.possibleStartDates();
+/**
+ * The most start dates searched for one Party: two weeks of start days. Every start date costs one
+ * search on every site for every resort, and the sites refuse a caller that asks too much.
+ */
+export const MAX_STARTS = 14;
+
+/**
+ * Start dates to search: every day the trip can start on (any weekday) that fits everyone who filled
+ * in, or every day in the window while nobody has. Saturdays come first, because most Alpine
+ * lodging changes over on Saturday, so those weeks are searched and shown first.
+ */
+export function candidateStarts(party: Party, limit = MAX_STARTS): IsoDate[] {
+  const starts = party.possibleStartDates();
   if (starts.length === 0) {
     const s = party.settings;
     const last = addDays(s.windowEnd, -s.tripNights);
     for (let d = s.windowStart; d <= last; d = addDays(d, 1)) starts.push(d);
   }
-  // Prefer Saturday departures, the usual changeover day.
-  const sat = starts.filter((d) => weekdayMon0(d) === 5);
-  starts = sat.length ? sat : starts;
-  return starts.slice(0, limit);
+  const notSaturday = (d: IsoDate) => (weekdayMon0(d) === 5 ? 0 : 1);
+  return [...starts].sort((a, b) => notSaturday(a) - notSaturday(b) || a.localeCompare(b)).slice(0, limit);
+}
+
+/** One place to stay from one site, on every start date it is on sale for. */
+export interface Stay {
+  key: string;
+  /** The stay's best deal by the order the deals came in. */
+  best: Deal;
+  /** One deal per start date, in date order. */
+  options: Deal[];
+}
+
+/** The same accommodation, from the same site, covering the same parts of the trip. */
+export const stayKey = (d: Deal) => `${d.offer.source}|${d.resort.id}|${d.offer.lodging}|${includedText(d)}`;
+
+/**
+ * Groups deals that are the same stay on different dates, so a list shows one card per stay with
+ * its dates as choices. Stays keep the order of their best deal in `deals`.
+ */
+export function groupStays(deals: Deal[]): Stay[] {
+  const by = new Map<string, Stay>();
+  for (const d of deals) {
+    const key = stayKey(d);
+    const g = by.get(key);
+    if (!g) by.set(key, { key, best: d, options: [d] });
+    // Two offers of one stay for the same date: the first (better placed) one stands for both.
+    else if (!g.options.some((o) => o.start === d.start)) g.options.push(d);
+  }
+  for (const g of by.values()) g.options.sort((a, b) => a.start.localeCompare(b.start));
+  return [...by.values()];
 }
 
 export function inRanges(price: number, ranges: PriceRange[]): boolean {

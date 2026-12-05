@@ -375,7 +375,10 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
       const party = await partyForMember(store, id, key);
       if (req.method === 'GET' && !parts[3]) return json(200, await dealsView(party, deals));
       // Runs the next few searches. The browser calls this until nothing is pending.
-      if (req.method === 'POST' && parts[3] === 'refresh') return json(200, await refreshDeals(party, deals));
+      // With ?deals=0 it answers with the progress only, which keeps a long search light.
+      if (req.method === 'POST' && parts[3] === 'refresh') {
+        return json(200, await refreshDeals(party, deals, new URL(req.url).searchParams.get('deals') !== '0'));
+      }
     }
     throw new HttpError(404, 'Not found');
   } catch (e) {

@@ -19,10 +19,13 @@ export interface CacheRow {
   /** The offers a search returned, or the exchange rates for the "fx" row. */
   data: unknown;
   error: string | null;
+  /** How many offers `data` holds, when the row was read without its data. */
+  count?: number;
 }
 
 export interface OfferCache {
-  getMany(keys: string[]): Promise<CacheRow[]>;
+  /** With `light`, a cache may leave `data` out and give `count` instead: enough to tell how far a search has got. */
+  getMany(keys: string[], light?: boolean): Promise<CacheRow[]>;
   put(row: CacheRow): Promise<void>;
   /** Rows whose key starts with `prefix`, oldest first. */
   list(prefix: string, limit: number): Promise<CacheRow[]>;
@@ -139,24 +142,38 @@ const isRemote = (s: Source) => !!(s.browser || s.offsite);
 
 const wantKey = (jobKey: string) => `want:${jobKey}`;
 
-const allKeys = (jobs: Job[], sources: readonly Source[]) =>
-  [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)), ...jobs.map((j) => j.key),
+/** Rows that are always read whole: the exchange rates, each site's usage, the notes for the collector. */
+const sideKeys = (jobs: Job[], sources: readonly Source[]) =>
+  [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)),
     ...jobs.filter((j) => isRemote(j.source)).map((j) => wantKey(j.key))];
 
-async function rows(cache: OfferCache, keys: string[]): Promise<Map<string, CacheRow>> {
-  return new Map((await cache.getMany(keys)).map((r) => [r.key, r]));
+async function rows(cache: OfferCache, keys: string[], light = false): Promise<Map<string, CacheRow>> {
+  return new Map((await cache.getMany(keys, light)).map((r) => [r.key, r]));
 }
+
+/** Everything a Party's search needs from the cache. With `light`, the searches' answers come without their offers. */
+async function cacheFor(cache: OfferCache, jobs: Job[], sources: readonly Source[], light: boolean): Promise<Map<string, CacheRow>> {
+  const [side, answers] = await Promise.all([rows(cache, sideKeys(jobs, sources)), rows(cache, jobs.map((j) => j.key), light)]);
+  return new Map([...side, ...answers]);
+}
+
+/** Notes left for the collector in one request; the rest are left on later requests. */
+const MAX_WANTS = 10;
 
 function ratesFrom(row: CacheRow | undefined): RatesInfo {
   const r = row && !row.error ? (row.data as RatesInfo | null) : null;
   return r?.perUnit?.EUR ? r : FALLBACK_RATES;
 }
 
-/** The Party's deals from what is cached now, and how much of the search is still to run. */
-export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView> {
+/**
+ * The Party's deals from what is cached now, and how much of the search is still to run.
+ * Without `withDeals` only the progress is worked out (`deals` is empty), which is much cheaper.
+ */
+export async function dealsView(party: Party, deps: DealDeps, withDeals = true): Promise<DealsView> {
   const now = (deps.now?.() ?? new Date()).getTime();
   const { jobs, starts } = jobsFor(party, deps.sources);
-  const cached = await rows(deps.cache, allKeys(jobs, deps.sources));
+  const cached = await cacheFor(deps.cache, jobs, deps.sources, !withDeals);
+  let wants = 0;
   const rates = ratesFrom(cached.get(FX_KEY));
   const state = states(jobs, cached, now);
 
@@ -178,11 +195,15 @@ export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView
       batches.push({ q: j.q, offers });
       src.offers += offers.length;
       if (!newest || row.fetchedAt > newest) newest = row.fetchedAt;
+    } else if (row && !row.error && row.count !== undefined) {
+      // Read without its offers: count them, for the progress.
+      src.offers += row.count;
+      if (!newest || row.fetchedAt > newest) newest = row.fetchedAt;
     }
     if (row?.error) src.lastError = row.error;
     perSource.set(j.source.id, src);
     // Leave a note for the collector: this search is wanted.
-    if (isRemote(j.source) && st !== 'done' && !cached.has(wantKey(j.key))) {
+    if (isRemote(j.source) && st !== 'done' && !cached.has(wantKey(j.key)) && wants++ < MAX_WANTS) {
       await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now).toISOString(), data: { source: j.source.id, jobKey: j.key, q: j.q }, error: null });
     }
   }
@@ -190,7 +211,7 @@ export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView
   const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
     [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
   return {
-    deals: assembleDeals(party.settings, starts, batches, rates.perUnit, meta),
+    deals: withDeals ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta) : [],
     jobs: count,
     sources: [...perSource.values()],
     rates: { date: rates.date, perUnit: rates.perUnit, fallback: rates.fallback },
@@ -221,12 +242,16 @@ async function noteOutcome(cache: OfferCache, id: string, limits: SourceLimits, 
   await cache.put({ key: limitKey(id), fetchedAt: new Date(now).toISOString(), data: { ...usage, failures, pausedUntil: now + pause }, error: null });
 }
 
-/** Runs the next few missing or stale searches for the Party and stores their answers. */
-export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsView> {
+/**
+ * Runs the next few missing or stale searches for the Party and stores their answers.
+ * Without `withDeals` it answers with the progress only; the browser asks for the deals now and then.
+ */
+export async function refreshDeals(party: Party, deps: DealDeps, withDeals = true): Promise<DealsView> {
   const nowDate = deps.now?.() ?? new Date();
   const now = nowDate.getTime();
   const { jobs } = jobsFor(party, deps.sources);
-  const cached = await rows(deps.cache, allKeys(jobs, deps.sources));
+  // Which searches to run depends only on when each was last answered, not on the offers.
+  const cached = await cacheFor(deps.cache, jobs, deps.sources, true);
   const state = states(jobs, cached, now);
 
   if (stateOf(cached.get(FX_KEY), now) === 'pending') {
@@ -262,7 +287,7 @@ export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsV
     await deps.cache.put(row);
     if (limits) await noteOutcome(deps.cache, j.source.id, limits, usage, !!row.error, now);
   }));
-  return dealsView(party, deps);
+  return dealsView(party, deps, withDeals);
 }
 
 export async function findDeal(party: Party, dealId: string, deps: DealDeps): Promise<Deal | null> {

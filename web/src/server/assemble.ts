@@ -41,9 +41,6 @@ const ESTIMATE_EUR: Record<Exclude<PartKey, 'lodging'>, (nights: number) => numb
   food: (n) => 35 * n, // groceries and a few meals out
 };
 
-/** Deals kept per source for one resort and week, cheapest first. */
-const PER_SOURCE = 3;
-
 const round10 = (x: number) => Math.round(x / 10) * 10;
 const safeId = (s: string) => s.replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 60);
 
@@ -117,6 +114,9 @@ export function assembleDeals(
         // Keep stays of the Party's length, and stays one night shorter that end inside the week (some sites sell Sunday to Saturday, or Friday to Thursday).
         const shorter = o.nights === settings.tripNights - 1 && o.start >= addDays(start, -1) && addDays(o.start, o.nights) <= weekEnd;
         if (o.nights !== settings.tripNights && !shorter) continue;
+        // A site asked about one day may answer with a stay starting the day before or after. When that
+        // day is searched too, the stay belongs there, with that week's flight and transfer.
+        if (o.start !== start && starts.includes(o.start)) continue;
         if (m.supplierId ? !settings.packageSuppliers.includes(m.supplierId) : !settings.includeSelfAssembled) continue;
         const p = { offer: o, ils: ils(o) };
         if (!Number.isFinite(p.ils) || p.ils <= 0) continue;
@@ -126,7 +126,7 @@ export function assembleDeals(
       for (const [sourceId, list] of perSource) {
         const m = meta[sourceId]!;
         const isPackage = !!m.supplierId;
-        for (const { offer: o, ils: price } of list.sort((a, b) => a.ils - b.ils).slice(0, PER_SOURCE)) {
+        for (const { offer: o, ils: price } of list.sort((a, b) => a.ils - b.ils)) {
           const id = dealId(o);
           if (seen.has(id)) continue;
           let complete = true;

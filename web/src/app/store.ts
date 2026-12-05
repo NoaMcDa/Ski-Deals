@@ -187,7 +187,9 @@ function setDeals(id: string, view: DealsView) {
 
 const searching = new Set<string>();
 /** The most batches one visit asks for, so a site that keeps failing can't loop forever. */
-const MAX_ROUNDS = 80;
+const MAX_ROUNDS = 400;
+/** Most rounds only report progress; the deals themselves are fetched every few rounds. */
+const DEALS_EVERY = 6;
 
 /**
  * Loads the Party's deals, then keeps asking the server to run the next few searches until
@@ -202,8 +204,16 @@ export async function loadDeals(id: string, search = true): Promise<void> {
     if (!search || searching.has(id)) return;
     searching.add(id);
     try {
+      let stale = false;
       for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0; round++) {
-        view = await api<DealsView>(`${path}/refresh`, { method: 'POST', key });
+        const full = round % DEALS_EVERY === DEALS_EVERY - 1;
+        const next = await api<DealsView>(`${path}/refresh${full ? '' : '?deals=0'}`, { method: 'POST', key });
+        view = full ? next : { ...next, deals: view.deals };
+        stale = !full;
+        setDeals(id, view);
+      }
+      if (stale) {
+        view = await api<DealsView>(path, { key });
         setDeals(id, view);
       }
     } finally {

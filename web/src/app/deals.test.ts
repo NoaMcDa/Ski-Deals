@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { airlineOf, bookingList, includedText, liftText, money, quoteText, sortDeals, walkMinutes, type Deal, type Part } from './deals';
+import type { Party } from '../lib';
+import { airlineOf, bookingList, candidateStarts, groupStays, includedText, liftText, MAX_STARTS, money, quoteText, sortDeals, walkMinutes, type Deal, type Part } from './deals';
 
 const part = (label: Part['label'], over: Partial<Part> = {}): Part =>
   ({ label, included: false, price: 0, source: '', estimate: false, ...over });
@@ -80,5 +81,38 @@ describe('deal details', () => {
     expect(ids('recommended')).toEqual(['b', 'a', 'c', 'e']);
     expect(ids('price')).toEqual(['a', 'e', 'b', 'c']);
     expect(ids('lift')).toEqual(['c', 'b', 'e', 'a']);
+  });
+
+  it('groups the same stay on different dates into one card with date choices', () => {
+    const a13 = deal({ id: 'a13', start: '2027-02-13', total: 5200 });
+    const a14 = deal({ id: 'a14', start: '2027-02-14', total: 4900 });
+    const a14again = deal({ id: 'a14b', start: '2027-02-14', total: 5100 });
+    const other = deal({ id: 'b13', start: '2027-02-13', total: 5000, offer: { ...deal().offer, lodging: 'Résidence Other, studio' } });
+    const withFlight = deal({ id: 'c13', start: '2027-02-13', parts: deal().parts.map((p) => (p.label === 'Flight' ? { ...p, included: true, price: 0 } : p)) });
+    const stays = groupStays([a14, other, a13, a14again, withFlight]);
+    expect(stays.map((s) => [s.best.id, s.options.map((o) => o.id)])).toEqual([
+      ['a14', ['a13', 'a14']],
+      ['b13', ['b13']],
+      ['c13', ['c13']],
+    ]);
+  });
+});
+
+describe('start dates to search', () => {
+  const party = (starts: string[], settings = {}) =>
+    ({ possibleStartDates: () => [...starts], settings: { windowStart: '2027-02-01', windowEnd: '2027-02-28', tripNights: 7, ...settings } }) as unknown as Party;
+
+  it('takes every day the group can start on, any weekday, Saturdays first', () => {
+    // 13 and 20 February 2027 are Saturdays.
+    const days = ['2027-02-13', '2027-02-14', '2027-02-15', '2027-02-16', '2027-02-17', '2027-02-18', '2027-02-19', '2027-02-20'];
+    expect(candidateStarts(party(days))).toEqual(['2027-02-13', '2027-02-20', '2027-02-14', '2027-02-15', '2027-02-16', '2027-02-17', '2027-02-18', '2027-02-19']);
+    expect(candidateStarts(party(['2027-02-15', '2027-02-16']))).toEqual(['2027-02-15', '2027-02-16']);
+  });
+
+  it('searches the whole window while nobody has filled in, up to the ceiling', () => {
+    const starts = candidateStarts(party([]));
+    expect(starts).toHaveLength(MAX_STARTS);
+    expect(starts.slice(0, 3)).toEqual(['2027-02-06', '2027-02-13', '2027-02-20']);
+    expect(starts[3]).toBe('2027-02-01');
   });
 });
