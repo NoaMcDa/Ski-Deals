@@ -104,7 +104,7 @@ function toOffer(it: Item, q: SearchQuery): SourceOffer | null {
     title: it.offer.longName || it.offer.name,
     lodging: `${kind}, sleeps ${c.maxPersons}${hotel ? ', room only' : ''}`,
     includes: ['lodging'],
-    pricePerPerson: Math.round((total / q.adults) * 100) / 100,
+    pricePerPerson: Math.round((total / q.adults) * 100) / 100, partyPrice: total,
     currency: 'EUR',
     url: `${SITE}/fr-fr/${it.offer.url}${it.offer.uri.replace(/nba=\d+/, `nba=${q.adults}`)}`,
     liftM: (it.picto ?? []).some((p) => p.code === 'SKIPIED') ? 0 : undefined,

@@ -95,7 +95,7 @@ function parseResults(body: unknown, q: SearchQuery): SourceOffer[] {
     out.set(ref, {
       source: ID, ref, resortId: q.resortId, start: date, nights: info.durationRaw - 1,
       title: r.name.trim(), lodging: MEAL_LABEL[meal] ?? meal,
-      includes, pricePerPerson: Math.round(p.totalPrice / q.adults), currency: 'GBP',
+      includes, pricePerPerson: Math.round(p.totalPrice / q.adults), partyPrice: p.totalPrice, currency: 'GBP',
       url: path ? ORIGIN + path : `${ORIGIN}/ski/search`,
       note: 'self-drive, no flight or transfer',
       ...slopeFrom(r.usps),

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ils, span, long } from '../app/format';
-import { airlineOf, bookingList, bookingsText, liftText, PARTS, type Deal } from '../app/deals';
+import { airlineOf, bookingList, bookingsText, includedText, liftText, PARTS, quoteText, type Deal } from '../app/deals';
 import { Icon } from '../app/ResortArt';
 import { toggleCompare } from '../app/store';
 import { useDeals, useParty } from '../app/useParty';
@@ -69,7 +69,13 @@ export default function Compare() {
             </tr>
             <tr>
               <th scope="row" className="muted">Package price</th>
-              {deals.map((d) => <td key={d.id} className={d.isPackage ? undefined : 'muted'}>{d.isPackage ? ils(d.base) : 'No package'}</td>)}
+              {deals.map((d) => (
+                <td key={d.id} className={d.isPackage ? undefined : 'muted'}>
+                  {d.isPackage ? ils(d.base) : 'No package'}
+                  {d.isPackage && <span className="sub">For {includedText(d)}</span>}
+                  {d.isPackage && d.offer.quote && <span className="sub">{quoteText(d.offer.quote, view.rates.perUnit[d.offer.quote.currency])}</span>}
+                </td>
+              ))}
             </tr>
             {PARTS.map((label, i) => (
               <tr key={label}>

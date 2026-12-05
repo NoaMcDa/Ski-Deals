@@ -61,7 +61,7 @@ const source: Source = {
         source: ID, ref: `${from}-${to}-${v.vehicle_type_id}`, resortId: q.resortId, start: q.start, nights: q.nights,
         title: `Private transfer, ${v.name} (return)`,
         includes: ['transfer'],
-        pricePerPerson: Math.round((v.total_price / q.adults) * 100) / 100,
+        pricePerPerson: Math.round((v.total_price / q.adults) * 100) / 100, partyPrice: v.total_price,
         currency: 'EUR',
         url: v.booking_url ?? `https://booking.alps2alps.com/booking/quick-search?${params}`,
         note: `Private vehicle for the party, both ways; price is the vehicle split between ${q.adults}.`,

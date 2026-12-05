@@ -13,6 +13,14 @@ import type { Resort } from './resorts';
 export const PARTS = ['Flight', 'Lodging', 'Transfer', 'Lift pass', 'Gear', 'Food'] as const;
 export type PartLabel = (typeof PARTS)[number];
 
+/** What a site quoted, before it became a rounded shekel price per person. */
+export interface Quote {
+  currency: string; // e.g. "GBP"
+  perPerson: number; // one person's price in that currency
+  total?: number; // the site's price for everyone sharing (room, apartment, booking or vehicle), when it quotes a total
+  sharedBy?: number; // how many people `total` was divided between
+}
+
 export interface Part {
   label: PartLabel;
   included: boolean;
@@ -21,6 +29,7 @@ export interface Part {
   estimate: boolean; // true when no site gave a price and a rule of thumb was used
   title?: string; // what was priced, e.g. "easyJet, direct"
   url?: string; // where to book it
+  quote?: Quote; // what the site quoted for this part
 }
 
 /** The lodging or package the deal is built around, as the site listed it. */
@@ -36,6 +45,7 @@ export interface DealOffer {
   cancelDays: number | null;
   cancelText: string;
   url: string;
+  quote?: Quote; // what the site quoted for the package or lodging
   note?: string;
 }
 
@@ -83,6 +93,29 @@ export const bookingsText = (d: Deal) => (d.bookings === 1 ? '1 booking' : `${d.
 export const isSkiIn = (d: Deal) => d.offer.liftM === 0;
 export const addons = (d: Deal) => d.parts.filter((p) => !p.included);
 
+/** An amount in its own currency, e.g. "£1,112" or "€40.50". */
+export function money(amount: number, currency: string): string {
+  const digits = Number.isInteger(amount) ? 0 : 2;
+  if (currency === 'ILS') return '₪' + amount.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return new Intl.NumberFormat('en-GB', { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount);
+}
+
+/**
+ * The arithmetic behind a per-person price: what the site quotes, how many share it, and the exchange
+ * rate (`rate` is shekels per one unit of the quote's currency).
+ */
+export function quoteText(q: Quote, rate: number | undefined): string {
+  const each = money(q.perPerson, q.currency);
+  const sum = q.total && q.sharedBy && q.sharedBy > 1
+    ? `${money(q.total, q.currency)} for ${q.sharedBy} people ÷ ${q.sharedBy} = ${each} each`
+    : `${each} per person`;
+  if (q.currency === 'ILS' || !rate) return sum;
+  return `${sum}, at ${money(1, q.currency)} = ₪${rate.toFixed(2)}`;
+}
+
+/** The parts inside a package's price, in words: "lodging, lift pass, gear". */
+export const includedText = (d: Deal) => d.parts.filter((p) => p.included).map((p) => p.label.toLowerCase()).join(', ');
+
 /** A walk to the slopes in ski boots, carrying skis: about 70 metres a minute. */
 const WALK_M_PER_MIN = 70;
 export const walkMinutes = (metres: number) => Math.max(1, Math.round(metres / WALK_M_PER_MIN));
@@ -118,6 +151,8 @@ export interface Booking {
   url?: string;
   /** True when the price is a rule of thumb and `url` (if any) is only a place to look. */
   estimate: boolean;
+  /** What the site quoted, for showing how the per-person price was reached. */
+  quote?: Quote;
 }
 
 /** Where to look for a part when no site gave a live price for it. */
@@ -131,7 +166,7 @@ const WHERE_TO_LOOK: Partial<Record<PartLabel, { site: string; url: string }>> =
 export function bookingList(d: Deal): Booking[] {
   const out: Booking[] = [];
   if (d.isPackage) {
-    out.push({ label: 'Package', what: d.offer.title, site: d.name, price: d.base, url: d.offer.url, estimate: false });
+    out.push({ label: 'Package', what: d.offer.title, site: d.name, price: d.base, url: d.offer.url, estimate: false, ...(d.offer.quote ? { quote: d.offer.quote } : {}) });
   }
   for (const p of d.parts) {
     if (p.included || p.label === 'Food') continue;
@@ -139,7 +174,7 @@ export function bookingList(d: Deal): Booking[] {
       const look = WHERE_TO_LOOK[p.label];
       out.push({ label: p.label, what: 'No live price yet', site: look?.site ?? '', price: p.price, estimate: true, ...(look ? { url: look.url } : {}) });
     } else {
-      out.push({ label: p.label, what: p.title ?? '', site: p.source, price: p.price, estimate: false, ...(p.url ? { url: p.url } : {}) });
+      out.push({ label: p.label, what: p.title ?? '', site: p.source, price: p.price, estimate: false, ...(p.url ? { url: p.url } : {}), ...(p.quote ? { quote: p.quote } : {}) });
     }
   }
   return out;

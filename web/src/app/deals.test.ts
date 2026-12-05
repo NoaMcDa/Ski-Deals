@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { airlineOf, bookingList, liftText, sortDeals, walkMinutes, type Deal, type Part } from './deals';
+import { airlineOf, bookingList, includedText, liftText, money, quoteText, sortDeals, walkMinutes, type Deal, type Part } from './deals';
 
 const part = (label: Part['label'], over: Partial<Part> = {}): Part =>
   ({ label, included: false, price: 0, source: '', estimate: false, ...over });
@@ -59,6 +59,16 @@ describe('deal details', () => {
     expect(liftText(deal({ slopeText: 'Directly by the slopes' }), 'sunweb.co.uk')).toBe('sunweb.co.uk says: “Directly by the slopes”');
     expect(liftText(deal(), 'clubmed.co.il')).toBe('Distance to the slopes is not stated by clubmed.co.il');
     expect(walkMinutes(20)).toBe(1);
+  });
+
+  it('shows the sum behind a per-person price: the total quoted, who shares it, the rate', () => {
+    expect(quoteText({ currency: 'GBP', perPerson: 556, total: 1112, sharedBy: 2 }, 4.6934)).toBe('£1,112 for 2 people ÷ 2 = £556 each, at £1 = ₪4.69');
+    expect(quoteText({ currency: 'EUR', perPerson: 40.5, total: 243, sharedBy: 6 }, 3.97)).toBe('€243 for 6 people ÷ 6 = €40.50 each, at €1 = ₪3.97');
+    expect(quoteText({ currency: 'EUR', perPerson: 1490 }, 3.97)).toBe('€1,490 per person, at €1 = ₪3.97');
+    expect(quoteText({ currency: 'ILS', perPerson: 5200 }, 1)).toBe('₪5,200 per person');
+    expect(quoteText({ currency: 'GBP', perPerson: 556 }, undefined)).toBe('£556 per person');
+    expect(money(1234.5, 'EUR')).toBe('€1,234.50');
+    expect(includedText(deal())).toBe('lodging, lift pass, gear');
   });
 
   it('sorts by price, or by distance with unknown distances last', () => {

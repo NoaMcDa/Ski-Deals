@@ -115,7 +115,7 @@ export function parseOffers(answer: Answer, q: SearchQuery, to: string): SourceO
       nights: q.nights,
       title: `${airlines.join(' / ')}, ${stops(out.length)} out, ${stops(inb.length)} back`,
       includes: ['flight'],
-      pricePerPerson: Math.round((total / q.adults) * 100) / 100,
+      pricePerPerson: Math.round((total / q.adults) * 100) / 100, partyPrice: total,
       currency: 'EUR',
       url: searchUrl(first.source?.station?.slug ?? q.from.toLowerCase(), arrive.destination?.station?.slug ?? to.toLowerCase(),
         q.start, back, q.adults),

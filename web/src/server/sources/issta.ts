@@ -100,7 +100,7 @@ function parseResults(html: string, q: SearchQuery): SourceOffer[] {
       title: (link?.getAttribute('title') ?? link?.text ?? '').trim(),
       lodging: board?.[1] ?? (boardText.replace(/[•\s]+/g, ' ').trim() || undefined),
       includes,
-      pricePerPerson: Math.round(total / q.adults),
+      pricePerPerson: Math.round(total / q.adults), partyPrice: total,
       currency,
       url: u.toString(),
       note: `flight from Tel Aviv${airline ? ` with ${airline}` : ''}, 23 kg bag, transfers and lift pass included`,

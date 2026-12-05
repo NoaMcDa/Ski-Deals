@@ -40,6 +40,11 @@ export interface SourceOffer {
   includes: PartKey[];
   /** Price for ONE person for the whole stay, in `currency`. Divide party totals by `adults`. */
   pricePerPerson: number;
+  /**
+   * The price the site quotes for everyone sharing (the whole room, apartment, booking or vehicle), in
+   * `currency`, when `pricePerPerson` is that total divided by `adults`. Leave out when the site quotes per person.
+   */
+  partyPrice?: number;
   currency: Currency;
   /** A link a person can open to see or book this offer. */
   url: string;

@@ -4,7 +4,7 @@ import { addDays } from '../lib';
 import { ils, long, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
-  airlineOf, bookingList, bookingsText, candidateStarts, inRanges, isSkiIn, liftText, sortDeals,
+  airlineOf, bookingList, bookingsText, candidateStarts, includedText, inRanges, isSkiIn, liftText, quoteText, sortDeals,
   type Deal, type DealSort, type DealsView, type PartLabel,
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
@@ -42,18 +42,52 @@ function Slope({ d }: { d: Deal }) {
   );
 }
 
-/** Every separate booking of a deal, each with its own link. */
-function Bookings({ d }: { d: Deal }) {
+/** How the per-person total is reached: the package or lodging as the site quotes it, what is added, the sum. */
+function Calc({ d, rates }: { d: Deal; rates: Record<string, number> }) {
+  const lodging = d.isPackage ? undefined : d.parts.find((p) => p.label === 'Lodging');
+  const corePrice = d.isPackage ? d.base : lodging?.price ?? 0;
+  const extras = d.parts.filter((p) => !p.included && p !== lodging && p.price > 0);
+  const q = d.offer.quote;
+  return (
+    <div className="calc">
+      <h3>How the price per person is worked out</h3>
+      <div className="calc-row">
+        <span className="calc-what">
+          <b>{d.isPackage ? `Package: ${includedText(d)}` : 'Lodging'}</b>
+          {q && <span>{quoteText(q, rates[q.currency])}</span>}
+        </span>
+        <span className="calc-sum">{ils(corePrice)}</span>
+      </div>
+      {extras.length > 0 && (
+        <div className="calc-row">
+          <span className="calc-what">
+            <b>Added on top</b>
+            <span>{extras.map((p) => `${p.label.toLowerCase()} ${ils(p.price)}${p.estimate ? ' est.' : ''}`).join(' + ')}</span>
+          </span>
+          <span className="calc-sum">+{ils(extras.reduce((n, p) => n + p.price, 0))}</span>
+        </div>
+      )}
+      <div className="calc-row total">
+        <span className="calc-what"><b>Total per person</b></span>
+        <span className="calc-sum">{ils(d.total)}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Every separate booking of a deal, each with its own link. Folded away until asked for. */
+function Bookings({ d, rates }: { d: Deal; rates: Record<string, number> }) {
   const list = bookingList(d);
   return (
-    <div className="book">
-      <h3>{bookingsText(d)}</h3>
+    <details className="book">
+      <summary>{bookingsText(d)}</summary>
       <ol className="book-list">
         {list.map((b) => (
           <li key={b.label} className="book-row">
             <span className="book-what">
               <b>{b.label}{b.price > 0 ? ` · ${ils(b.price)}${b.estimate ? ' est.' : ''}` : ''}</b>
               <span>{b.what}</span>
+              {b.quote?.total && <span>{quoteText(b.quote, rates[b.quote.currency])}</span>}
             </span>
             {b.url ? (
               <a className="book-link" href={b.url} target="_blank" rel="noopener noreferrer">
@@ -63,7 +97,7 @@ function Bookings({ d }: { d: Deal }) {
           </li>
         ))}
       </ol>
-    </div>
+    </details>
   );
 }
 
@@ -202,7 +236,8 @@ export default function Deals() {
                   );
                 })}
               </div>
-              <Bookings d={d} />
+              <Calc d={d} rates={view?.rates.perUnit ?? {}} />
+              <Bookings d={d} rates={view?.rates.perUnit ?? {}} />
               <div className="facts">
                 <span>{d.offer.cancelText}</span>
                 {d.offer.note && <span className="muted">{d.offer.note}</span>}
