@@ -1,71 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import source, { buildFreq, searchUrl } from './google-flights';
-import { replay } from './testing';
+import source, { parseRows, searchUrl } from './google-flights';
 import { SourceError } from './types';
-import body from './fixtures/google-flights.txt?raw';
 
 const q = { resortId: 'val-thorens', start: '2027-02-13', nights: 7, adults: 2, from: 'TLV' };
 
-describe('google-flights f.req', () => {
-  it('builds the positional round-trip request the site accepted', () => {
-    // Exactly what the research replayed against the live RPC (TLV-GVA, 1 adult).
-    expect(buildFreq('TLV', 'GVA', '2027-02-14', '2027-02-21', 1)).toBe(
-      '[null,"[null,[null,null,1,null,[],1,[1,0,0,0],null,null,null,null,null,null,' +
-        '[[[[[\\"TLV\\",0]]],[[[\\"GVA\\",0]]],null,0,null,null,\\"2027-02-14\\",null,null,null,null,null,null,null,3],' +
-        '[[[[\\"GVA\\",0]]],[[[\\"TLV\\",0]]],null,0,null,null,\\"2027-02-21\\",null,null,null,null,null,null,null,3]],' +
-        'null,null,null,1],0,0,0,1]"]',
-    );
+// Rows as Google Flights renders them (short form split by newlines, plus the long run-together
+// form of the same result). Same shapes as the owner's price watcher tests, on the Geneva route.
+const ROWS = [
+  '9:45 PM\n – \n1:05 AM+1\nWizz Air\n5 hr 20 min\nTLV–GVA\nNonstop\n216 kg CO2e\n-24% emissions\n$508\nround trip',
+  '7:00 AM\n – \n12:50 PM\nLufthansa\n7 hr 50 min\nTLV–GVA\n1 stop\n1 hr 35 min MUC\n283 kg CO2e\nAvg emissions\n$1,073\nround trip',
+  '4:50 AM\n – \n11:40 AM\nSWISSOperated by Helvetic\n8 hr 50 min\nTLV–GVA\n1 stop\n2 hr 50 min ZRH\n361 kg CO2e\n$636\nround trip',
+  "9:45 PM9:45 PM on Sat, Feb 13 – 1:05 AM+11:05 AM on Sun, Feb 14Wizz Air5 hr 20 minTLVBen Gurion Airport–GVAGeneva AirportNonstopThis price for this flight doesn't include overhead bin access.$508round trip",
+  '9:45 PM\n – \n1:05 AM+1\nWizz Air\n5 hr 20 min\nTLV–GVA\nNonstop\n216 kg CO2e\n$508\nround trip', // duplicate
+  '6:10 AM\n – \n9:30 AM\neasyJet\n4 hr 20 min\nTLV–LYS\nNonstop\n200 kg CO2e\n$300\nround trip', // another airport
+];
+
+describe('google-flights', () => {
+  it('builds the ordinary search page address', () => {
+    expect(searchUrl(q)).toBe('https://www.google.com/travel/flights?q=Flights%20to%20GVA%20from%20TLV%20on%202027-02-13%20through%202027-02-20&hl=en&curr=USD');
   });
 
-  it('puts travellers and dates in their slots', () => {
-    const inner = JSON.parse(JSON.parse(buildFreq('TLV', 'INN', '2027-03-13', '2027-03-20', 3))[1]);
-    expect(inner[1][2]).toBe(1);
-    expect(inner[1][6]).toEqual([3, 0, 0, 0]);
-    expect(inner[1][13][0][6]).toBe('2027-03-13');
-    expect(inner[1][13][1][6]).toBe('2027-03-20');
-    expect(inner[1][13][0][1]).toEqual([[['INN', 0]]]);
-    expect(inner[1][13][1][0]).toEqual([[['INN', 0]]]);
+  it('reads the rows off the page: cheapest first, duplicates and other airports dropped', () => {
+    const offers = parseRows(ROWS, q);
+    expect(offers.map((o) => [o.title, o.pricePerPerson, o.currency])).toEqual([
+      ['Wizz Air, direct', 508, 'USD'], ['SWISS, 1 stop via ZRH', 636, 'USD'], ['Lufthansa, 1 stop via MUC', 1073, 'USD']]);
+    expect(offers[0]).toMatchObject({ source: 'google-flights', resortId: 'val-thorens', start: '2027-02-13', nights: 7, includes: ['flight'] });
+    expect(offers[0]!.note).toContain('no cabin bag');
+    expect(offers[2]!.note).not.toContain('no cabin bag');
   });
 
-  it('builds the human search link that opened the same search', () => {
-    expect(searchUrl('TLV', 'GVA', '2027-02-13', '2027-02-20', 2)).toBe(
-      'https://www.google.com/travel/flights/search?tfs=GhoSCjIwMjctMDItMTNqBRIDVExWcgUSA0dWQRoaEgoyMDI3LTAyLTIwagUSA0dWQXIFEgNUTFZAAUABSAGYAQE&hl=en&curr=EUR',
-    );
-  });
-});
-
-describe('google-flights search', () => {
-  it('parses offers per person, cheapest first', async () => {
-    const ctx = replay([{ match: 'GetShoppingResults', method: 'POST', body }]);
-    const offers = await source.search(q, ctx);
-    expect(ctx.calls).toHaveLength(1);
-    expect(ctx.calls[0]!.url).toContain('curr=EUR');
-    expect(decodeURIComponent(ctx.calls[0]!.body)).toContain('\\"2027-02-20\\"');
-    expect(offers.map((o) => [o.ref, o.title, o.pricePerPerson])).toEqual([
-      ['LO156|LO415', 'LOT, 1 stop', 281],
-      ['LX253|LX2802', 'SWISS, 1 stop', 343.5],
-      ['LH687|LH1222', 'Lufthansa, 1 stop', 354.5],
-      ['AF975|AF1242', 'Air France, 1 stop', 362],
-      ['LH683|LH2386', 'Lufthansa, 1 stop', 399],
-    ]);
-    const first = offers[0]!;
-    expect(first).toMatchObject({ source: 'google-flights', resortId: 'val-thorens', start: '2027-02-13', nights: 7, currency: 'EUR', includes: ['flight'] });
-    expect(first.note).toMatch(/Round-trip price/);
-    expect(first.url).toMatch(/^https:\/\/www\.google\.com\/travel\/flights\/search\?tfs=/);
+  it('ignores list items that are not results, and unknown resorts', () => {
+    expect(parseRows(['Round trip', '$500 round trip', ''], q)).toEqual([]);
+    expect(parseRows(ROWS, { ...q, resortId: 'nowhere' })).toEqual([]);
   });
 
-  it('returns [] for a resort without an airport', async () => {
-    const ctx = replay([]);
-    expect(await source.search({ ...q, resortId: 'nowhere' }, ctx)).toEqual([]);
-    expect(ctx.calls).toHaveLength(0);
-  });
-
-  it('throws SourceError on an error answer or a broken body', async () => {
-    const err = `)]}'\n\n[["wrb.fr",null,null,null,null,[13]]]\n`;
-    const ctx = replay([{ match: 'GetShoppingResults', body: err }]);
-    await expect(source.search(q, ctx)).rejects.toBeInstanceOf(SourceError);
-    expect(ctx.calls).toHaveLength(1); // never retried
-    await expect(source.search(q, replay([{ match: 'GetShoppingResults', body: '<html>sorry</html>' }]))).rejects.toBeInstanceOf(SourceError);
-    await expect(source.search(q, replay([{ match: 'GetShoppingResults', status: 429, body: '' }]))).rejects.toBeInstanceOf(SourceError);
+  it('is never called from the server', async () => {
+    expect(source.browser).toBeDefined();
+    await expect(source.search(q, { fetch })).rejects.toBeInstanceOf(SourceError);
   });
 });

@@ -75,10 +75,29 @@ export interface Source {
    */
   limits?: SourceLimits;
   /**
+   * For a site that only shows prices to a real browser. The server never calls `search` for
+   * such a source. A collector outside Cloudflare asks the server for the next search, opens
+   * the page in a browser, and posts back what it read.
+   */
+  browser?: BrowserSearch;
+  /**
    * Runs one search. Returns [] when the site has nothing for these dates.
    * Throws SourceError when the site refuses, changes shape, or times out.
    */
   search(q: SearchQuery, ctx: SourceContext): Promise<SourceOffer[]>;
+}
+
+export interface BrowserSearch {
+  /** The page to open. */
+  url(q: SearchQuery): string;
+  /** JavaScript evaluated in the page; must return an array of strings (one per result row). */
+  rowsScript: string;
+  /** The page has finished when its text contains any of these. */
+  readyText: readonly string[];
+  /** The site is showing a robot check when its text contains any of these. */
+  blockedText: readonly string[];
+  /** Turns the strings the collector read into offers. */
+  parse(rows: string[], q: SearchQuery): SourceOffer[];
 }
 
 export interface SourceLimits {

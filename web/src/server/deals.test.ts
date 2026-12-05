@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Party, priceRange } from '../lib';
-import { dealsView, MemoryCache, refreshDeals, type DealDeps } from './deals';
+import { collectNext, collectResult, dealsView, MemoryCache, refreshDeals, type DealDeps } from './deals';
 import { fake, fakeSources } from './fakes';
 
 const RATES = { amount: 1, base: 'EUR', date: '2026-12-04', rates: { ILS: 4, GBP: 0.8, USD: 1, CHF: 1 } };
@@ -188,3 +188,89 @@ describe('a rate-limited site', () => {
     expect(v.sources.find((s) => s.id === 'careful')).toMatchObject({ done: 1, pausedUntil: null });
   });
 });
+
+describe('a browser source', () => {
+  const HOUR = 3600_000;
+  const rowsFor = (price: number) => [`flight ${price}`];
+
+  /** "pages" is a flight site only a browser can read: one page every 20 seconds, 3 a day. */
+  function withBrowser() {
+    const s = setup();
+    const pages = fake('pages', ['val-thorens', 'la-plagne', 'livigno'], ['flight'], 0, 'EUR', {
+      limits: { minGapMs: 20_000, perDay: 3, freshMs: 24 * HOUR, cooldownMs: [24 * HOUR, 72 * HOUR] },
+      browser: {
+        url: (q) => `https://pages.example/${q.resortId}/${q.start}`,
+        rowsScript: 'rows()', readyText: ['results'], blockedText: ['robot'],
+        parse: (rows, q) => rows.map((r, i) => ({ source: 'pages', ref: `r${i}`, resortId: q.resortId, start: q.start, nights: q.nights,
+          title: 'Airline, direct', includes: ['flight' as const], pricePerPerson: Number(r.split(' ')[1]), currency: 'EUR' as const, url: 'https://pages.example/x' })),
+      },
+    });
+    s.deps.sources = [...fakeSources(), pages];
+    const run = async () => {
+      let v = await refreshDeals(s.party, s.deps);
+      for (let i = 0; i < 20 && v.jobs.pending > 0; i++) v = await refreshDeals(s.party, s.deps);
+      return v;
+    };
+    return { ...s, pages, run };
+  }
+
+  it('is never searched by the server; its searches wait for the collector', async () => {
+    const { pages, run } = withBrowser();
+    const v = await run();
+    expect(pages.calls.length).toBe(0);
+    expect(v.jobs.pending).toBe(0);
+    expect(v.sources.find((s) => s.id === 'pages')).toMatchObject({ done: 0, deferred: 2 });
+    expect(v.deals.length).toBeGreaterThan(0); // the other flight site covers flights meanwhile
+  });
+
+  it('hands the collector one page at a time and uses what it reads', async () => {
+    const { deps, run, now } = withBrowser();
+    await run();
+    const first = await collectNext('pages', deps);
+    expect(first.job).toMatchObject({ url: 'https://pages.example/val-thorens/2027-02-13', rowsScript: 'rows()' });
+    // Asking again straight away gets nothing: 20 seconds between pages.
+    expect(await collectNext('pages', deps)).toMatchObject({ job: null, reason: 'too soon after the last page' });
+    expect(await collectResult('pages', { key: first.job!.key, rows: rowsFor(200) }, deps)).toMatchObject({ stored: true, offers: 1 });
+
+    // 200 EUR beats the other flight site's 300 EUR for the Geneva resorts.
+    const v = await run();
+    expect(v.deals.find((d) => d.resort.id === 'la-plagne')!.parts[0]).toMatchObject({ source: 'pages', price: 800, estimate: false });
+    expect(v.sources.find((s) => s.id === 'pages')).toMatchObject({ done: 1, deferred: 1 });
+
+    now.t += 21_000;
+    const second = await collectNext('pages', deps);
+    expect(second.job!.q.resortId).toBe('livigno');
+    await collectResult('pages', { key: second.job!.key, rows: rowsFor(150) }, deps);
+    now.t += 21_000;
+    expect(await collectNext('pages', deps)).toMatchObject({ job: null, reason: 'nothing is wanted' });
+  });
+
+  it('pauses for a day when the collector meets a robot check', async () => {
+    const { deps, run, now } = withBrowser();
+    await run();
+    const first = await collectNext('pages', deps);
+    expect(await collectResult('pages', { key: first.job!.key, blocked: true }, deps)).toMatchObject({ stored: true, paused: true });
+    now.t += 5 * HOUR;
+    expect(await collectNext('pages', deps)).toMatchObject({ job: null, reason: 'paused after a refusal', retryAt: new Date(now.t + 19 * HOUR).toISOString() });
+    const v = await run();
+    expect(v.sources.find((s) => s.id === 'pages')!.pausedUntil).not.toBeNull();
+    now.t += 20 * HOUR;
+    expect((await collectNext('pages', deps)).job).not.toBeNull();
+  });
+
+  it('stops at the daily limit and refuses results for jobs it never handed out', async () => {
+    const { deps, run, now, party } = withBrowser();
+    party.settings = { ...party.settings, windowStart: '2027-02-06', windowEnd: '2027-02-27' };
+    await run();
+    let handed = 0;
+    for (let i = 0; i < 8; i++) {
+      const n = await collectNext('pages', deps);
+      if (n.job) { handed++; await collectResult('pages', { key: n.job.key, rows: rowsFor(180) }, deps); }
+      now.t += 30_000;
+    }
+    expect(handed).toBe(3);
+    expect(await collectNext('pages', deps)).toMatchObject({ job: null, reason: 'daily limit reached' });
+    expect(await collectResult('pages', { key: 'pages|air:XXX|2027-02-13|7|2|TLV', rows: rowsFor(1) }, deps)).toMatchObject({ stored: false });
+  });
+});
+

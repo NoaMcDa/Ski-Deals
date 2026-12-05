@@ -68,6 +68,17 @@ export class D1Cache implements OfferCache {
     return out;
   }
 
+  async list(prefix: string, limit: number): Promise<CacheRow[]> {
+    const esc = prefix.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const res = await this.db.prepare("SELECT key, fetched_at, data, error FROM source_cache WHERE key LIKE ? ESCAPE '\\' ORDER BY fetched_at LIMIT ?")
+      .bind(`${esc}%`, limit).all<{ key: string; fetched_at: string; data: string | null; error: string | null }>();
+    return res.results.map((r) => ({ key: r.key, fetchedAt: r.fetched_at, data: r.data ? JSON.parse(r.data) : null, error: r.error }));
+  }
+
+  async remove(key: string): Promise<void> {
+    await this.db.prepare('DELETE FROM source_cache WHERE key = ?').bind(key).run();
+  }
+
   async put(row: CacheRow): Promise<void> {
     await this.db.prepare('INSERT INTO source_cache (key, fetched_at, data, error) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET fetched_at = excluded.fetched_at, data = excluded.data, error = excluded.error')
       .bind(row.key, row.fetchedAt, row.data === null ? null : JSON.stringify(row.data), row.error).run();

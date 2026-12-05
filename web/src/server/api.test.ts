@@ -143,4 +143,16 @@ describe('Party API', () => {
     expect(s.body.view.party.options.length).toBe(0);
     expect(s.body.view.isAdmin).toBe(true);
   });
+
+  it('keeps the collector routes closed without the right secret', async () => {
+    const store = new MemoryStore();
+    const deps: DealDeps = { cache: new MemoryCache(), sources: fakeSources(), ctx: { fetch } };
+    const post = async (d: DealDeps, key?: string) => (await handle(new Request('http://x/api/collect/next', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-collector-key': key } : {}) }, body: JSON.stringify({ source: 'flights' }),
+    }), store, d)).status;
+    expect(await post(deps, 'anything')).toBe(503); // no secret set on the server
+    expect(await post({ ...deps, collectorKey: 'secret' })).toBe(403);
+    expect(await post({ ...deps, collectorKey: 'secret' }, 'wrong')).toBe(403);
+    expect(await post({ ...deps, collectorKey: 'secret' }, 'secret')).toBe(200);
+  });
 });

@@ -81,7 +81,7 @@ export default function Deals() {
           {failing.length > 0 && ` No answer from ${failing.map((x) => x.name).join(', ')}; they are tried again in 20 minutes.`}
           {waiting.map((x) => x.pausedUntil
             ? ` ${x.name} refused and is paused until ${new Date(x.pausedUntil).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}.`
-            : ` ${x.name} is asked only a few times a day, so ${x.deferred} of its searches are still waiting.`).join('')}
+            : ` ${x.name} is read slowly by a separate browser job, so ${x.deferred} of its searches are still waiting.`).join('')}
         </p>
       )}
       {error && <div className="error" role="alert">{error}</div>}

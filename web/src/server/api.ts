@@ -9,7 +9,7 @@
  */
 import { Party, PartyError, type DateMode, type IsoDate, type PartySettings } from '../lib';
 import { toOption } from '../app/deals';
-import { dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
+import { collectNext, collectResult, dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
 import { deserialize, sampleParty, serialize, type StoredParty } from '../app/serialize';
 
 export interface PendingMember {
@@ -344,6 +344,15 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
   const parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
   const key = req.headers.get('x-member-key');
   try {
+    if (parts[0] === 'collect' && req.method === 'POST') {
+      // For the browser collector that runs outside Cloudflare. Closed unless a secret is set and sent.
+      if (!deals?.collectorKey) throw new HttpError(503, 'The collector is not set up on this server');
+      if (req.headers.get('x-collector-key') !== deals.collectorKey) throw new HttpError(403, 'Wrong collector key');
+      const body = await readBody(req);
+      if (parts[1] === 'next') return json(200, await collectNext(String(body.source ?? ''), deals));
+      if (parts[1] === 'result') return json(200, await collectResult(String(body.source ?? ''), body, deals));
+      throw new HttpError(404, 'Not found');
+    }
     if (parts[0] !== 'parties') throw new HttpError(404, 'Not found');
     const [, id, sub] = parts;
     if (req.method === 'POST' && !id) {

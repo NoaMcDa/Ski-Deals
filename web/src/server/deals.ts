@@ -24,6 +24,9 @@ export interface CacheRow {
 export interface OfferCache {
   getMany(keys: string[]): Promise<CacheRow[]>;
   put(row: CacheRow): Promise<void>;
+  /** Rows whose key starts with `prefix`, oldest first. */
+  list(prefix: string, limit: number): Promise<CacheRow[]>;
+  remove(key: string): Promise<void>;
 }
 
 export interface DealDeps {
@@ -31,6 +34,8 @@ export interface DealDeps {
   sources: readonly Source[];
   ctx: SourceContext;
   now?: () => Date;
+  /** The secret the browser collector sends. Without it the collect routes are closed. */
+  collectorKey?: string;
 }
 
 interface Job {
@@ -115,7 +120,10 @@ function states(jobs: Job[], cached: Map<string, CacheRow>, now: number): Map<st
   for (const j of jobs) {
     const limits = j.source.limits;
     let st = stateOf(cached.get(j.key), now, limits);
-    if (limits && st !== 'done') {
+    if (j.source.browser) {
+      // Read by the collector, never by the server: it waits, and never holds up the search.
+      if (st !== 'done') st = cached.get(j.key)?.error && st === 'failed' ? 'failed' : 'deferred';
+    } else if (limits && st !== 'done') {
       const free = !taken.has(j.source.id) && mayAsk(limits, usageOf(cached.get(limitKey(j.source.id))), now);
       // Missing, stale or failed: all wait for the site's next turn.
       st = free ? 'pending' : cached.get(j.key)?.error ? 'failed' : 'deferred';
@@ -126,8 +134,11 @@ function states(jobs: Job[], cached: Map<string, CacheRow>, now: number): Map<st
   return out;
 }
 
+const wantKey = (jobKey: string) => `want:${jobKey}`;
+
 const allKeys = (jobs: Job[], sources: readonly Source[]) =>
-  [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)), ...jobs.map((j) => j.key)];
+  [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)), ...jobs.map((j) => j.key),
+    ...jobs.filter((j) => j.source.browser).map((j) => wantKey(j.key))];
 
 async function rows(cache: OfferCache, keys: string[]): Promise<Map<string, CacheRow>> {
   return new Map((await cache.getMany(keys)).map((r) => [r.key, r]));
@@ -167,6 +178,10 @@ export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView
     }
     if (row?.error) src.lastError = row.error;
     perSource.set(j.source.id, src);
+    // Leave a note for the collector: this search is wanted.
+    if (j.source.browser && st !== 'done' && !cached.has(wantKey(j.key))) {
+      await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now).toISOString(), data: { source: j.source.id, jobKey: j.key, q: j.q }, error: null });
+    }
   }
 
   const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
@@ -187,6 +202,20 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
     const t = setTimeout(() => reject(new Error('took too long')), ms);
     p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
   });
+}
+
+async function noteAsk(cache: OfferCache, id: string, usage: Usage, now: number): Promise<Usage> {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const next = { ...usage, lastAt: now, day, count: usage.day === day ? usage.count + 1 : 1 };
+  await cache.put({ key: limitKey(id), fetchedAt: new Date(now).toISOString(), data: next, error: null });
+  return next;
+}
+
+/** Any refusal pauses the site for a long time, longer after each refusal in a row. */
+async function noteOutcome(cache: OfferCache, id: string, limits: SourceLimits, usage: Usage, refused: boolean, now: number) {
+  const failures = refused ? usage.failures + 1 : 0;
+  const pause = refused ? limits.cooldownMs[Math.min(failures, limits.cooldownMs.length) - 1] ?? 0 : 0;
+  await cache.put({ key: limitKey(id), fetchedAt: new Date(now).toISOString(), data: { ...usage, failures, pausedUntil: now + pause }, error: null });
 }
 
 /** Runs the next few missing or stale searches for the Party and stores their answers. */
@@ -218,13 +247,8 @@ export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsV
   const stamp = () => (deps.now?.() ?? new Date()).toISOString();
   await Promise.all(picked.map(async (j) => {
     const limits = j.source.limits;
-    let usage = usageOf(cached.get(limitKey(j.source.id)));
-    if (limits) {
-      // Count the request before sending it, so a crash or a parallel visit cannot send extra ones.
-      const day = new Date(now).toISOString().slice(0, 10);
-      usage = { ...usage, lastAt: now, day, count: usage.day === day ? usage.count + 1 : 1 };
-      await deps.cache.put({ key: limitKey(j.source.id), fetchedAt: stamp(), data: usage, error: null });
-    }
+    // Count the request before sending it, so a crash or a parallel visit cannot send extra ones.
+    const usage = limits ? await noteAsk(deps.cache, j.source.id, usageOf(cached.get(limitKey(j.source.id))), now) : NO_USAGE;
     let row: CacheRow;
     try {
       const offers = await withTimeout(j.source.search(j.q, deps.ctx), JOB_TIMEOUT_MS);
@@ -233,18 +257,89 @@ export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsV
       row = { key: j.key, fetchedAt: stamp(), data: null, error: (e instanceof Error ? e.message : 'failed').slice(0, 200) };
     }
     await deps.cache.put(row);
-    if (limits) {
-      // Any refusal pauses the site for a long time, longer after each refusal in a row.
-      const failures = row.error ? usage.failures + 1 : 0;
-      const pause = row.error ? limits.cooldownMs[Math.min(failures, limits.cooldownMs.length) - 1] ?? 0 : 0;
-      await deps.cache.put({ key: limitKey(j.source.id), fetchedAt: stamp(), data: { ...usage, failures, pausedUntil: now + pause }, error: null });
-    }
+    if (limits) await noteOutcome(deps.cache, j.source.id, limits, usage, !!row.error, now);
   }));
   return dealsView(party, deps);
 }
 
 export async function findDeal(party: Party, dealId: string, deps: DealDeps): Promise<Deal | null> {
   return (await dealsView(party, deps)).deals.find((d) => d.id === dealId) ?? null;
+}
+
+// ----- the browser collector -----
+
+interface Want {
+  source: string;
+  jobKey: string;
+  q: SearchQuery;
+}
+
+export interface CollectJob {
+  key: string;
+  q: SearchQuery;
+  url: string;
+  rowsScript: string;
+  readyText: readonly string[];
+  blockedText: readonly string[];
+}
+
+/**
+ * Hands the collector its next page to read for a browser source, or null with the reason:
+ * nothing is wanted, the site is paused after a robot check, or it is not yet its turn.
+ */
+export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ job: CollectJob | null; reason?: string; retryAt?: string }> {
+  const source = deps.sources.find((s) => s.id === sourceId);
+  if (!source?.browser) return { job: null, reason: 'not a browser source' };
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const usage = usageOf((await deps.cache.getMany([limitKey(sourceId)]))[0]);
+  const limits = source.limits;
+  if (limits && !mayAsk(limits, usage, now)) {
+    if (now < usage.pausedUntil) return { job: null, reason: 'paused after a refusal', retryAt: new Date(usage.pausedUntil).toISOString() };
+    const gapEnds = usage.lastAt + limits.minGapMs;
+    return now < gapEnds
+      ? { job: null, reason: 'too soon after the last page', retryAt: new Date(gapEnds).toISOString() }
+      : { job: null, reason: 'daily limit reached' };
+  }
+  const wants = await deps.cache.list(`want:${sourceId}|`, 50);
+  const answers = await rows(deps.cache, wants.map((w) => (w.data as Want).jobKey));
+  for (const w of wants) {
+    const want = w.data as Want;
+    // Someone may have filled it meanwhile, or it was tried and failed a moment ago.
+    if (stateOf(answers.get(want.jobKey), now, limits) !== 'pending') {
+      if (stateOf(answers.get(want.jobKey), now, limits) === 'done') await deps.cache.remove(w.key);
+      continue;
+    }
+    await noteAsk(deps.cache, sourceId, usage, now);
+    const b = source.browser;
+    return { job: { key: want.jobKey, q: want.q, url: b.url(want.q), rowsScript: b.rowsScript, readyText: b.readyText, blockedText: b.blockedText } };
+  }
+  return { job: null, reason: 'nothing is wanted' };
+}
+
+/** Stores what the collector read for a job it was handed. A robot check pauses the source. */
+export async function collectResult(sourceId: string, body: { key?: unknown; rows?: unknown; blocked?: unknown; error?: unknown }, deps: DealDeps) {
+  const source = deps.sources.find((s) => s.id === sourceId);
+  const key = String(body.key ?? '');
+  const want = (await deps.cache.getMany([wantKey(key)]))[0]?.data as Want | undefined;
+  if (!source?.browser || !want || want.source !== sourceId) return { stored: false, reason: 'no such job' };
+  const nowDate = deps.now?.() ?? new Date();
+  const now = nowDate.getTime();
+  const blocked = body.blocked === true;
+  let row: CacheRow;
+  if (blocked || body.error) {
+    row = { key, fetchedAt: nowDate.toISOString(), data: null, error: blocked ? `${sourceId}: the site showed a robot check` : `${sourceId}: ${String(body.error).slice(0, 150)}` };
+  } else {
+    const texts = Array.isArray(body.rows) ? body.rows.filter((x): x is string => typeof x === 'string').slice(0, 400) : [];
+    row = { key, fetchedAt: nowDate.toISOString(), data: source.browser.parse(texts, want.q), error: null };
+  }
+  await deps.cache.put(row);
+  if (!row.error) await deps.cache.remove(wantKey(key));
+  if (source.limits) {
+    const usage = usageOf((await deps.cache.getMany([limitKey(sourceId)]))[0]);
+    // Only a robot check pauses the source; a page that failed to load is simply tried later.
+    await noteOutcome(deps.cache, sourceId, source.limits, usage, blocked, now);
+  }
+  return { stored: true, offers: Array.isArray(row.data) ? row.data.length : 0, paused: blocked };
 }
 
 /** A cache kept in memory, for tests and local experiments. */
@@ -255,5 +350,11 @@ export class MemoryCache implements OfferCache {
   }
   async put(row: CacheRow) {
     this.rows.set(row.key, JSON.parse(JSON.stringify(row)) as CacheRow);
+  }
+  async list(prefix: string, limit: number) {
+    return [...this.rows.values()].filter((r) => r.key.startsWith(prefix)).sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt)).slice(0, limit);
+  }
+  async remove(key: string) {
+    this.rows.delete(key);
   }
 }

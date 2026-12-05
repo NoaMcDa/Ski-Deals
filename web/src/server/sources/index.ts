@@ -1,9 +1,9 @@
 /**
  * Every site the app searches for deals. Add a source here once its adapter and tests exist.
  *
- * google-flights.ts carries `limits`: Google flags a network address after a few dozen plain
- * requests, so the server asks it a few times a day at most and pauses it after any refusal.
- * Kiwi.com answers every flight search, so deals never wait for Google.
+ * google-flights.ts is a browser source: the server never calls Google. A collector outside
+ * Cloudflare (web/scripts/collect-flights.mjs) opens the ordinary search page in an installed
+ * browser, slowly, and posts what it reads. Kiwi.com answers every flight search meanwhile.
  *
  * Not listed: pierre-vacances.ts. It works from Node, but the site's bot protection (Akamai)
  * answers 403 to every request from the Cloudflare Workers runtime, whatever the headers, so
