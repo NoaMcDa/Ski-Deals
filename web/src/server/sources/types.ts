@@ -23,6 +23,10 @@ export interface SearchQuery {
   from: string;
 }
 
+/** A photo address worth keeping: https only, of a sane length. */
+export const photo = (url: string | null | undefined): { image?: string } =>
+  (url && /^https:\/\/[^\s"'<>]{8,400}$/.test(url.trim()) ? { image: url.trim() } : {});
+
 export interface SourceOffer {
   /** The source's id. */
   source: string;
@@ -52,6 +56,8 @@ export interface SourceOffer {
   liftM?: number;
   /** The site's own words about the way to the slopes, e.g. "Directly by the slopes", when it gives no clear distance. */
   slopeText?: string;
+  /** A photo of the accommodation from the site's own answer (an https address), when it gives one. */
+  image?: string;
   /** Cancellation terms in a few words, when the site states them. */
   cancelText?: string;
   /** Anything a reader must know about this price, e.g. "from price for the season". */

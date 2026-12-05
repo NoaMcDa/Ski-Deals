@@ -13,7 +13,7 @@
 import { parse, type HTMLElement } from 'node-html-parser';
 import { addDays, daysBetween } from '../../lib';
 import { browserHeaders, getJson, getText, parsePrice } from './http';
-import { SourceError, type SearchQuery, type Source, type SourceOffer } from './types';
+import { photo, SourceError, type SearchQuery, type Source, type SourceOffer } from './types';
 
 const ID = 'ski-france';
 const SITE = 'https://www.skifrance.co.uk';
@@ -64,6 +64,7 @@ function toOffer(card: HTMLElement, q: SearchQuery): SourceOffer | null {
 
   const href = link.getAttribute('href') ?? '';
   return {
+    ...photo(/url\(\s*['"]?([^'")]+)/.exec(card.querySelector('.slide-home')?.getAttribute('style') ?? '')?.[1]),
     source: ID,
     ref,
     resortId: q.resortId,

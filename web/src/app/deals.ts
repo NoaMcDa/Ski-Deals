@@ -41,6 +41,7 @@ export interface DealOffer {
   title: string; // hotel or residence name
   lodging: string; // title plus board or type, for cards
   liftM: number | null; // metres to the slopes or the nearest lift, 0 = ski-in, ski-out, null = the site gives no distance
+  image?: string; // a photo of the accommodation, from the site
   slopeText?: string; // the site's own words about the way to the slopes, e.g. "Directly by the slopes"
   cancelDays: number | null;
   cancelText: string;

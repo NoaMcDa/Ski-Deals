@@ -117,6 +117,10 @@ function StayCard({ stay, index, rates }: { stay: Stay; index: number; rates: Re
   const inVote = party.options.has(d.id);
   return (
     <article className="card deal" style={{ '--i': Math.min(index, 8) } as CSSProperties}>
+      {d.offer.image && (
+        <img className="deal-photo" src={d.offer.image} alt={`${d.offer.title}, photo from ${d.website}`} loading="lazy" decoding="async"
+          referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+      )}
       <div className="wrap" style={{ gap: 6, alignItems: 'center' }}>
         <span className={`tag ${d.isPackage ? 'pkg' : 'self'}`}>{d.isPackage ? 'Package' : 'Self-assembled'}</span>
         {d.badges.map((b) => <span key={b} className="tag badge">{b}</span>)}

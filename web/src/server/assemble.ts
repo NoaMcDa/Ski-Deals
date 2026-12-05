@@ -147,7 +147,7 @@ export function assembleDeals(
               id, source: sourceId, supplierId: m.supplierId ?? null, resortId: resort.id, title: o.title,
               lodging: o.lodging ? `${o.title}, ${o.lodging}` : o.title,
               liftM: o.liftM ?? null, cancelDays: null, cancelText: o.cancelText ?? 'Cancellation terms are on the site',
-              url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}),
+              url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}), ...(o.image ? { image: o.image } : {}),
             },
             resort,
             start: dealStart,
