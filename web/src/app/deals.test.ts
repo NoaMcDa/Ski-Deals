@@ -138,4 +138,13 @@ describe('start dates to search', () => {
     expect(starts.slice(0, 3)).toEqual(['2027-02-06', '2027-02-13', '2027-02-20']);
     expect(starts[3]).toBe('2027-02-01');
   });
+  it('searches only the dates the most people can make, when the admin chose that and no date fits all', () => {
+    const best = [{ start: '2027-02-15', free: ['a', 'b'], busy: ['c'] }, { start: '2027-02-20', free: ['a', 'b'], busy: ['c'] }];
+    const p = (mostPeopleDates: boolean) => ({
+      possibleStartDates: () => [], bestStartDates: () => best,
+      settings: { windowStart: '2027-02-01', windowEnd: '2027-02-28', tripNights: 7, mostPeopleDates },
+    }) as unknown as Party;
+    expect(candidateStarts(p(true))).toEqual(['2027-02-20', '2027-02-15']);
+    expect(candidateStarts(p(false))).toHaveLength(MAX_STARTS);
+  });
 });

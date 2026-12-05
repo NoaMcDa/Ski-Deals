@@ -278,11 +278,13 @@ export const MAX_STARTS = 14;
 
 /**
  * Start dates to search: every day the trip can start on (any weekday) that fits everyone who filled
- * in, or every day in the window while nobody has. Saturdays come first, because most Alpine
+ * in, or every day in the window while nobody has. When no date fits everyone and the admin chose
+ * so, only the dates the most members can make. Saturdays come first, because most Alpine
  * lodging changes over on Saturday, so those weeks are searched and shown first.
  */
 export function candidateStarts(party: Party, limit = MAX_STARTS): IsoDate[] {
   const starts = party.possibleStartDates();
+  if (starts.length === 0 && party.settings.mostPeopleDates) starts.push(...party.bestStartDates().map((o) => o.start));
   if (starts.length === 0) {
     const s = party.settings;
     const last = addDays(s.windowEnd, -s.tripNights);

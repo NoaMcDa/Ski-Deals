@@ -189,3 +189,38 @@ describe("votes and shortlist", () => {
     expect(() => party.lock("ben")).toThrow(PartyError);
   });
 });
+
+describe("when no date fits everyone", () => {
+  function clash() {
+    // 6 nights need 7 free days. Dana: 1-10, Ben: 8-20, Gal: 5-16. No week fits all three.
+    party.setDates("admin", "whitelist", days(1, 10));
+    party.setDates("ben", "whitelist", days(8, 20));
+    party.setDates("gal", "whitelist", days(5, 16));
+    for (const id of ["admin", "ben", "gal"]) party.pickPriceRanges(id, [1]);
+  }
+
+  it("finds the start dates the most members can make, and who would miss each", () => {
+    clash();
+    expect(party.possibleStartDates()).toEqual([]);
+    const best = party.bestStartDates();
+    // Ben and Gal share 8-16: starts on the 8th, 9th and 10th. Dana and Gal share only 5-10: six days, too short.
+    expect(best.map((o) => o.start)).toEqual([D(8), D(9), D(10)]);
+    expect(best[0]).toEqual({ start: D(8), free: ["ben", "gal"], busy: ["admin"] });
+    // Every start in the window is listed, best first.
+    expect(party.startOptions()).toHaveLength(22);
+    expect(party.startOptions()[3]!.free.length).toBe(1);
+  });
+
+  it("has nothing to offer when a date fits everyone, or nobody filled in", () => {
+    expect(party.bestStartDates()).toEqual([]);
+    fillEveryone();
+    expect(party.possibleStartDates().length).toBeGreaterThan(0);
+    expect(party.bestStartDates()).toEqual([]);
+  });
+
+  it("keeps the admin's choice in the settings", () => {
+    clash();
+    party.updateSettings("admin", settings({ mostPeopleDates: true }));
+    expect(party.settings.mostPeopleDates).toBe(true);
+  });
+});

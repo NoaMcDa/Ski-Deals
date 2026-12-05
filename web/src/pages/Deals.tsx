@@ -117,6 +117,41 @@ function Fold({ on, children }: { on: boolean; children: ReactNode }) {
   );
 }
 
+/**
+ * Shown when no start date fits every member who filled in: says so, shows the dates the most
+ * members can make and who would miss each, and lets the admin search only those dates.
+ */
+function NoCommonDate() {
+  const { party, isAdmin, act, busy } = useParty();
+  const s = party.settings;
+  const best = party.bestStartDates();
+  if (best.length === 0) return null;
+  const on = s.mostPeopleDates === true;
+  const total = best[0]!.free.length + best[0]!.busy.length;
+  const name = (id: string) => party.members.get(id)?.name ?? id;
+  return (
+    <div className="notice nodate" role="status">
+      <b>No start date fits everyone.</b>
+      <span>
+        {on
+          ? `Deals are shown only for the ${best.length === 1 ? 'date' : `${best.length} dates`} the most people can make: ${best[0]!.free.length} of ${total}.`
+          : `Deals are shown for every start date in the window. The most people any date fits is ${best[0]!.free.length} of ${total}.`}
+      </span>
+      <ul>
+        {best.slice(0, 6).map((o) => (
+          <li key={o.start}>{WEEKDAY[weekdayMon0(o.start)]} {span(o.start, addDays(o.start, s.tripNights))}: without {o.busy.map(name).join(', ')}</li>
+        ))}
+        {best.length > 6 && <li>and {best.length - 6} more dates</li>}
+      </ul>
+      {isAdmin ? (
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => act({ type: 'updateSettings', settings: { ...s, mostPeopleDates: !on } })}>
+          {on ? 'Show every date in the window again' : 'Show only the dates the most people can make'}
+        </button>
+      ) : <span className="small">The admin chooses which dates are searched.</span>}
+    </div>
+  );
+}
+
 /** Stays shown at first, and added by each "Show more". */
 const PAGE = 24;
 
@@ -377,6 +412,7 @@ export default function Deals() {
             </ul>
           </details>
         )}
+        <NoCommonDate />
         {error && <div className="error" role="alert">{error}</div>}
         {view && cards.length === 0 && (
           <p className="help">{all.length === 0

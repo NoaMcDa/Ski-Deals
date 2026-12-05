@@ -249,6 +249,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .more[open] > summary::after { content: 'Hide'; }
 .more-what { flex: 1; font-weight: 400; font-size: 12.5px; color: var(--muted); }
 .more-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 14px 14px; }
+.nodate { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--primary); }
+.nodate ul { margin: 0; padding-left: 18px; font-size: 13.5px; }
+.nodate .btn { align-self: flex-start; }
 .export { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--primary); cursor: pointer; transition: background-color .2s, border-color .2s; }
 .export:hover { background: var(--primary-soft); border-color: var(--primary); }
 .export:disabled { opacity: .5; cursor: default; }
