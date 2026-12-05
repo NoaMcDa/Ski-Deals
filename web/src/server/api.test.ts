@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { handle, MemoryStore, type PartyView } from './api';
-import { dealsForParty } from '../app/deals';
-import { deserialize } from '../app/serialize';
+import { MemoryCache, type DealDeps } from './deals';
+import { fakeSources } from './fakes';
 
 const settings = {
   title: 'Ski week',
@@ -11,26 +11,27 @@ const settings = {
   tripNights: 7,
   departureAirport: 'tlv',
   priceRanges: [{ minIls: 4000, maxIls: 6000 }, { minIls: 6000, maxIls: 8000 }],
-  packageSuppliers: ['skideal', 'clubmed', 'snowtrex'],
+  packageSuppliers: ['skideal', 'clubmed', 'sunweb'],
   includeSelfAssembled: true,
   destinationCountries: ['France', 'Italy', 'Austria'],
   skiInSkiOut: true,
 };
 
-function client(store: MemoryStore) {
+function client(store: MemoryStore, deals?: DealDeps) {
   return async (method: string, path: string, body?: unknown, key?: string) => {
     const res = await handle(new Request(`http://x/api/${path}`, {
       method,
       headers: { 'content-type': 'application/json', ...(key ? { 'x-member-key': key } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }), store);
+    }), store, deals);
     return { status: res.status, body: (await res.json()) as any };
   };
 }
 
 async function setup() {
   const store = new MemoryStore();
-  const call = client(store);
+  const deals: DealDeps = { cache: new MemoryCache(), sources: fakeSources(), ctx: { fetch: async () => new Response('{}', { status: 500 }) } };
+  const call = client(store, deals);
   const created = await call('POST', 'parties', { adminName: 'Michal', settings });
   return { store, call, id: created.body.id as string, adminKey: created.body.key as string, created };
 }
@@ -92,9 +93,13 @@ describe('Party API', () => {
   });
 
   it('runs the Party rules: options come from deals, only the admin adds them, votes need an open vote', async () => {
-    const { call, id, adminKey, store } = await setup();
-    const row = (await store.get(id))!;
-    const deal = dealsForParty(deserialize(row.party))[0]!;
+    const { call, id, adminKey } = await setup();
+    // Members only: without a key the deals stay closed.
+    expect((await call('GET', `parties/${id}/deals`)).status).toBe(403);
+    let view = (await call('POST', `parties/${id}/deals/refresh`, undefined, adminKey)).body;
+    while (view.jobs.pending > 0) view = (await call('POST', `parties/${id}/deals/refresh`, undefined, adminKey)).body;
+    const deal = view.deals[0]!;
+    expect(deal.total).toBeGreaterThan(0);
 
     const early = await call('POST', `parties/${id}/actions`, { type: 'startVote' }, adminKey);
     expect(early.status).toBe(400);
@@ -135,7 +140,19 @@ describe('Party API', () => {
     const { call } = await setup();
     const s = await call('POST', 'parties/sample');
     expect(s.status).toBe(201);
-    expect(s.body.view.party.options.length).toBe(5);
+    expect(s.body.view.party.options.length).toBe(0);
     expect(s.body.view.isAdmin).toBe(true);
+  });
+
+  it('keeps the collector routes closed without the right secret', async () => {
+    const store = new MemoryStore();
+    const deps: DealDeps = { cache: new MemoryCache(), sources: fakeSources(), ctx: { fetch } };
+    const post = async (d: DealDeps, key?: string) => (await handle(new Request('http://x/api/collect/next', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { 'x-collector-key': key } : {}) }, body: JSON.stringify({ source: 'flights' }),
+    }), store, d)).status;
+    expect(await post(deps, 'anything')).toBe(503); // no secret set on the server
+    expect(await post({ ...deps, collectorKey: 'secret' })).toBe(403);
+    expect(await post({ ...deps, collectorKey: 'secret' }, 'wrong')).toBe(403);
+    expect(await post({ ...deps, collectorKey: 'secret' }, 'secret')).toBe(200);
   });
 });

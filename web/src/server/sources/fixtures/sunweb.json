@@ -1,0 +1,84 @@
+{
+ "results": [
+  {
+   "id": 148671,
+   "name": "Hotel Intermonti",
+   "url": "/ski/italy/livigno/livigno/hotel-intermonti",
+   "urlWithFilters": "/ski/italy/livigno/livigno/hotel-intermonti?Participants[0][0]=1996-12-05&Participants[0][1]=1996-12-05&DepartureDate[0]=2027-02-13&Mealplan[0]=HP&Duration[0]=8&TransportType[0]=SelfDrive",
+   "price": {
+    "averagePrice": 1274.0,
+    "totalPrice": 2548.0,
+    "onRequest": false,
+    "includedServices": {
+     "accommodation": "",
+     "skipass": "Lift pass included"
+    },
+    "acmInformation": {
+     "transportType": "SelfDrive",
+     "departureDateRaw": "2027-02-13T00:00:00",
+     "durationRaw": 8,
+     "birthdates": [
+      "1996-12-05",
+      "1996-12-05"
+     ],
+     "mealplanCode": "HP"
+    }
+   }
+  },
+  {
+   "id": 6172412,
+   "name": "Montivas Lodge",
+   "url": "/ski/italy/livigno/livigno/montivas-lodge",
+   "urlWithFilters": "/ski/italy/livigno/livigno/montivas-lodge?Participants[0][0]=1996-12-05&Participants[0][1]=1996-12-05&DepartureDate[0]=2027-02-14&Mealplan[0]=LO&Duration[0]=8&TransportType[0]=SelfDrive",
+   "price": {
+    "averagePrice": 985.0,
+    "totalPrice": 1970.0,
+    "onRequest": false,
+    "includedServices": {
+     "accommodation": "",
+     "skipass": "Lift pass included"
+    },
+    "acmInformation": {
+     "transportType": "SelfDrive",
+     "departureDateRaw": "2027-02-14T00:00:00",
+     "durationRaw": 8,
+     "birthdates": [
+      "1996-12-05",
+      "1996-12-05"
+     ],
+     "mealplanCode": "LO"
+    }
+   }
+  },
+  {
+   "id": 6272778,
+   "name": "Casa Letizia",
+   "url": "/ski/italy/livigno/livigno/casa-letizia",
+   "urlWithFilters": "/ski/italy/livigno/livigno/casa-letizia?Participants[0][0]=1996-12-05&Participants[0][1]=1996-12-05&DepartureDate[0]=2027-02-13&Mealplan[0]=LG&Duration[0]=8&TransportType[0]=SelfDrive",
+   "price": {
+    "averagePrice": 1046.0,
+    "totalPrice": 2092.0,
+    "onRequest": false,
+    "includedServices": {
+     "accommodation": "",
+     "skipass": "Lift pass included"
+    },
+    "acmInformation": {
+     "transportType": "SelfDrive",
+     "departureDateRaw": "2027-02-13T00:00:00",
+     "durationRaw": 8,
+     "birthdates": [
+      "1996-12-05",
+      "1996-12-05"
+     ],
+     "mealplanCode": "LG"
+    }
+   }
+  }
+ ],
+ "pagination": {
+  "offset": 0,
+  "limit": 12,
+  "totalResults": 3
+ }
+}

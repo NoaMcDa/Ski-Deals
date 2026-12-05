@@ -1,0 +1,116 @@
+/**
+ * Sunweb UK (sunweb.co.uk): ski holidays sold as lodging plus lift pass, here with TransportType=SelfDrive
+ * so there is no flight and no transfer in the price.
+ *
+ * Price meaning: price.totalPrice is for the whole party of q.adults sharing one room, in GBP, and
+ * price.averagePrice is that total divided by the party (rounded). We divide totalPrice by adults
+ * ourselves. Each result is a hotel or apartment for one date; the lift pass is reported in
+ * price.includedServices.skipass ("Lift pass included"), and the meal plan code says what food is in
+ * (LG/LO lodging only, HP half board, VP full board, AI all inclusive).
+ *
+ * Endpoint: GET /api/sitecore/SearchApi/GetSearchResponse?...  It needs contextItemId (the search
+ * page's Sitecore id), which is read from the public /ski/search page at run time. Travellers are
+ * sent as one date of birth per adult. One search = 2 requests (page + search).
+ */
+import { SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { getJson, getText } from './http';
+
+const ID = 'sunweb';
+const ORIGIN = 'https://www.sunweb.co.uk';
+
+// City ids come from the endpoint's own filter lists (requiredFilters=Country+Region+City).
+const CITIES: Record<string, number[]> = {
+  'val-thorens': [760],
+  'les-menuires': [729],
+  'la-plagne': [738],
+  tignes: [748],
+  livigno: [1215],
+  cervinia: [6197152],
+  'val-gardena': [1238, 1237, 1236], // Selva, Ortisei, Santa Cristina
+  ischgl: [243],
+  soelden: [277],
+  'st-anton': [225],
+  grandvalira: [24371, 24370, 184, 27142, 24372], // Soldeu, El Tarter, Encamp, Canillo, Pas de la Casa
+  // zermatt: not sold by Sunweb
+};
+
+const FOOD_PLANS = new Set(['HP', 'VP', 'FB', 'AI']);
+const MEAL_LABEL: Record<string, string> = { LG: 'lodging only', LO: 'lodging only', HP: 'half board', VP: 'full board', FB: 'full board', AI: 'all inclusive', BB: 'bed and breakfast' };
+
+interface Result {
+  id: number;
+  name: string;
+  urlWithFilters?: string;
+  url?: string;
+  price?: {
+    totalPrice?: number;
+    onRequest?: boolean;
+    includedServices?: { skipass?: string };
+    acmInformation?: { departureDateRaw?: string; durationRaw?: number; mealplanCode?: string };
+  };
+}
+
+const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
+
+async function contextItemId(ctx: SourceContext): Promise<string> {
+  const html = await getText(ctx, ID, `${ORIGIN}/ski/search`);
+  const m = html.match(/"SearchPage\.searchPageId":"([0-9a-f-]{36})"/i) ?? html.match(/contextItemId["'=:\s]+([0-9a-f-]{36})/i);
+  if (!m) throw new SourceError(ID, 'search page id not found');
+  return m[1]!;
+}
+
+function parseResults(body: unknown, q: SearchQuery): SourceOffer[] {
+  const results = (body as { results?: Result[] } | null)?.results;
+  if (!Array.isArray(results)) throw new SourceError(ID, 'unexpected search response');
+  const out = new Map<string, SourceOffer>();
+  for (const r of results) {
+    const p = r.price;
+    const info = p?.acmInformation;
+    const date = info?.departureDateRaw?.slice(0, 10);
+    if (!p || p.onRequest || !date || !info?.durationRaw || !p.totalPrice || p.totalPrice <= 0) continue;
+    const meal = info.mealplanCode ?? '';
+    const includes: PartKey[] = ['lodging'];
+    if (/included/i.test(p.includedServices?.skipass ?? '')) includes.push('liftPass');
+    if (FOOD_PLANS.has(meal)) includes.push('food');
+    const path = r.urlWithFilters ?? r.url ?? '';
+    const ref = `${r.id}:${date}:${meal}`;
+    out.set(ref, {
+      source: ID, ref, resortId: q.resortId, start: date, nights: info.durationRaw - 1,
+      title: r.name.trim(), lodging: MEAL_LABEL[meal] ?? meal,
+      includes, pricePerPerson: Math.round(p.totalPrice / q.adults), currency: 'GBP',
+      url: path ? ORIGIN + path : `${ORIGIN}/ski/search`,
+      note: 'self-drive, no flight or transfer',
+    });
+  }
+  return [...out.values()].sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);
+}
+
+const source: Source = {
+  id: ID,
+  name: 'Sunweb',
+  website: 'sunweb.co.uk',
+  resorts: Object.keys(CITIES),
+  supplies: ['lodging', 'liftPass', 'food'],
+  supplierId: 'sunweb',
+  async search(q, ctx) {
+    const cities = CITIES[q.resortId];
+    if (!cities) return [];
+    const id = await contextItemId(ctx);
+    const born = new Date(Date.now() - 30 * 365.25 * 86_400_000).toISOString().slice(0, 10);
+    const params = new URLSearchParams();
+    params.set('Duration[0]', `${q.nights + 1}-${q.nights + 1}`);
+    // Search one day either side so a Friday or Sunday changeover is found too.
+    params.set('DepartureDate[0]', addDays(q.start, -1));
+    params.set('DepartureDate[1]', addDays(q.start, 1));
+    for (let i = 0; i < q.adults; i++) params.set(`Participants[0][${i}]`, born);
+    params.set('TransportType', 'SelfDrive');
+    cities.forEach((c, i) => params.set(`City[${i}]`, String(c)));
+    params.set('contextItemId', id);
+    params.set('limit', '50');
+    params.set('offset', '0');
+    const body = await getJson(ctx, ID, `${ORIGIN}/api/sitecore/SearchApi/GetSearchResponse?${params}`, { headers: { accept: 'application/json' } });
+    return parseResults(body, q);
+  },
+};
+
+export default source;

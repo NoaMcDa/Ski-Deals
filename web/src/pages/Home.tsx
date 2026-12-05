@@ -70,7 +70,7 @@ export default function Home() {
       })}
       <button className="btn ghost" onClick={trySample} disabled={busy}>{busy ? 'Creating…' : 'Try a sample Party'}</button>
       <div className="notice">
-        Parties are shared through their invite link, with no sign-in. This browser keeps a private key that proves it’s you, so open your Parties on this device. Deals are sample data for now.
+        Parties are shared through their invite link, with no sign-in. This browser keeps a private key that proves it’s you, so open your Parties on this device. Deals are searched live on the travel sites.
       </div>
     </main>
   );

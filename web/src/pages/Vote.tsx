@@ -1,11 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { addDays, isComplete } from '../lib';
 import { ils, span } from '../app/format';
 import { fitFor } from '../app/fit';
-import { dealsForParty } from '../app/deals';
 import { altitudeText, RESORTS_BY_NAME, slopesText, SNOW_LABELS } from '../app/resorts';
-import { useParty } from '../app/useParty';
+import { useDeals, useParty } from '../app/useParty';
 import { Check, ResortArt } from '../app/ResortArt';
 
 type Sort = 'votes' | 'price' | 'snow';
@@ -15,7 +14,7 @@ export default function VotePage() {
   const [sort, setSort] = useState<Sort>('votes');
   const members = [...party.members.values()];
   const done = members.filter(isComplete);
-  const allDeals = useMemo(() => dealsForParty(party, [...new Set([...party.options.values()].map((o) => o.start))]), [party]);
+  const allDeals = useDeals().view?.deals ?? [];
 
   const cards = [...party.options.values()].map((o) => {
     const resort = RESORTS_BY_NAME[o.resort];

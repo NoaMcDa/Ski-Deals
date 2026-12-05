@@ -1,0 +1,469 @@
+{
+ "status": "success",
+ "messages": [],
+ "results": {
+  "total": 3,
+  "currency": {
+   "code": "EUR",
+   "rate": 1,
+   "symbol": "&euro;",
+   "isAfter": "1"
+  },
+  "isFuzzy": false,
+  "results": {
+   "_VTL": {
+    "cache": {
+     "offerCode": "VTL",
+     "housingCode": "VTL25",
+     "date": "2027-02-13",
+     "dateEnd": "2027-02-20",
+     "duration": "7",
+     "currency": "EUR",
+     "maxPersons": "5",
+     "hasStock": 1,
+     "bfCode": "SMART30",
+     "price": {
+      "original": {
+       "source": "EUR",
+       "origin": 3766,
+       "raw": 3766,
+       "value": "3766",
+       "formatted": "3766 &euro;"
+      },
+      "promo": {
+       "source": "EUR",
+       "origin": 3389.4,
+       "raw": 3389.4,
+       "value": "3390",
+       "formatted": "3390 &euro;"
+      },
+      "basic": {
+       "source": "EUR",
+       "origin": 3353,
+       "raw": 3353,
+       "value": "3353",
+       "formatted": "3353 &euro;"
+      },
+      "basicPromo": {
+       "source": "EUR",
+       "origin": 3017.7,
+       "raw": 3017.7,
+       "value": "3018",
+       "formatted": "3018 &euro;"
+      },
+      "smart": {
+       "source": "EUR",
+       "origin": 3766,
+       "raw": 3766,
+       "value": "3766",
+       "formatted": "3766 &euro;"
+      },
+      "smartPromo": {
+       "source": "EUR",
+       "origin": 3389.4,
+       "raw": 3389.4,
+       "value": "3390",
+       "formatted": "3390 &euro;"
+      },
+      "discount": 10,
+      "difference": 376
+     }
+    },
+    "offer": {
+     "code": "VTL",
+     "longName": "Résidence Les Temples du Soleil",
+     "name": "Les Temples du Soleil",
+     "url": "fp_VTL_location-residence-les-temples-du-soleil",
+     "uri": "?season=WINTER&hc=VTL25&duree=7&dated=2027-02-13&dateuser=1&nba=2&nbc=0&nbb=0"
+    },
+    "housing": {
+     "code": "VTL25",
+     "numberOfBedrooms": 1,
+     "housingType": {
+      "code": "3",
+      "name": "Appartement"
+     },
+     "housingFormula": {
+      "code": "Residence",
+      "name": "Résidence"
+     },
+     "name": "5 personnes - 1 chambre"
+    },
+    "destination": {
+     "code": "187",
+     "name": "Val-Thorens"
+    },
+    "city": {
+     "code": "SAINT_MARTIN_DE_BELLEVILLE",
+     "name": "Les Belleville"
+    },
+    "picto": [
+     {
+      "code": "SKIPIED",
+      "name": "Skis aux pieds",
+      "paying": "0"
+     },
+     {
+      "code": "WIFIAPPT",
+      "name": "Wi-Fi dans les hébergements",
+      "paying": "0"
+     },
+     {
+      "code": "RESTAU",
+      "name": "Restaurant",
+      "paying": "1"
+     },
+     {
+      "code": "PETS",
+      "name": "Animaux domestiques admis",
+      "paying": "1"
+     },
+     {
+      "code": "PDJT",
+      "name": "Petit-déjeuner",
+      "paying": "1"
+     },
+     {
+      "code": "PARKINGPAYANT",
+      "name": "Parking payant",
+      "paying": "1"
+     }
+    ],
+    "brandedFares": [
+     {
+      "code": "BASIC",
+      "flexDate": "",
+      "priceName": "Tarif non flexible"
+     },
+     {
+      "code": "SMART00",
+      "flexDate": "0",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART02",
+      "flexDate": "3",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART07",
+      "flexDate": "8",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART14",
+      "flexDate": "15",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART30",
+      "flexDate": "31",
+      "priceName": "Tarif flexible"
+     }
+    ]
+   },
+   "_VTK": {
+    "cache": {
+     "offerCode": "VTK",
+     "housingCode": "VTK24NR",
+     "date": "2027-02-13",
+     "dateEnd": "2027-02-20",
+     "duration": "7",
+     "currency": "EUR",
+     "maxPersons": "4",
+     "hasStock": 1,
+     "bfCode": "SMART30",
+     "price": {
+      "original": {
+       "source": "EUR",
+       "origin": 3381,
+       "raw": 3381,
+       "value": "3381",
+       "formatted": "3381 &euro;"
+      },
+      "promo": {
+       "source": "EUR",
+       "origin": 3042.9,
+       "raw": 3042.9,
+       "value": "3043",
+       "formatted": "3043 &euro;"
+      },
+      "basic": {
+       "source": "EUR",
+       "origin": 2940,
+       "raw": 2940,
+       "value": "2940",
+       "formatted": "2940 &euro;"
+      },
+      "basicPromo": {
+       "source": "EUR",
+       "origin": 2646,
+       "raw": 2646,
+       "value": "2646",
+       "formatted": "2646 &euro;"
+      },
+      "smart": {
+       "source": "EUR",
+       "origin": 3381,
+       "raw": 3381,
+       "value": "3381",
+       "formatted": "3381 &euro;"
+      },
+      "smartPromo": {
+       "source": "EUR",
+       "origin": 3042.9,
+       "raw": 3042.9,
+       "value": "3043",
+       "formatted": "3043 &euro;"
+      },
+      "discount": 10,
+      "difference": 338
+     }
+    },
+    "offer": {
+     "code": "VTK",
+     "longName": "Résidence Le Tikal",
+     "name": "Le Tikal",
+     "url": "fp_VTK_location-residence-le-tikal",
+     "uri": "?season=WINTER&hc=VTK24NR&duree=7&dated=2027-02-13&dateuser=1&nba=2&nbc=0&nbb=0"
+    },
+    "housing": {
+     "code": "VTK24NR",
+     "numberOfBedrooms": 1,
+     "housingType": {
+      "code": "3",
+      "name": "Appartement"
+     },
+     "housingFormula": {
+      "code": "Residence",
+      "name": "Résidence"
+     },
+     "name": "5 personnes - 1 chambre"
+    },
+    "destination": {
+     "code": "187",
+     "name": "Val-Thorens"
+    },
+    "city": {
+     "code": "SAINT_MARTIN_DE_BELLEVILLE",
+     "name": "Les Belleville"
+    },
+    "picto": [
+     {
+      "code": "SKIPIED",
+      "name": "Skis aux pieds",
+      "paying": "0"
+     },
+     {
+      "code": "WIFIAPPT",
+      "name": "Wi-Fi dans les hébergements",
+      "paying": "0"
+     },
+     {
+      "code": "RESTAU",
+      "name": "Restaurant",
+      "paying": "1"
+     },
+     {
+      "code": "PETS",
+      "name": "Animaux domestiques admis",
+      "paying": "1"
+     },
+     {
+      "code": "PDJT",
+      "name": "Petit-déjeuner",
+      "paying": "1"
+     },
+     {
+      "code": "PARKINGPAYANT",
+      "name": "Parking payant",
+      "paying": "1"
+     }
+    ],
+    "brandedFares": [
+     {
+      "code": "BASIC",
+      "flexDate": "",
+      "priceName": "Tarif non flexible"
+     },
+     {
+      "code": "SMART00",
+      "flexDate": "0",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART02",
+      "flexDate": "3",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART07",
+      "flexDate": "8",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART14",
+      "flexDate": "15",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART30",
+      "flexDate": "31",
+      "priceName": "Tarif flexible"
+     }
+    ]
+   },
+   "_VTM": {
+    "cache": {
+     "offerCode": "VTM",
+     "housingCode": "VTM25",
+     "date": "2027-02-13",
+     "dateEnd": "2027-02-20",
+     "duration": "7",
+     "currency": "EUR",
+     "maxPersons": "5",
+     "hasStock": 1,
+     "bfCode": "SMART30",
+     "price": {
+      "original": {
+       "source": "EUR",
+       "origin": 3290,
+       "raw": 3290,
+       "value": "3290",
+       "formatted": "3290 &euro;"
+      },
+      "promo": {
+       "source": "EUR",
+       "origin": 2961,
+       "raw": 2961,
+       "value": "2961",
+       "formatted": "2961 &euro;"
+      },
+      "basic": {
+       "source": "EUR",
+       "origin": 2863,
+       "raw": 2863,
+       "value": "2863",
+       "formatted": "2863 &euro;"
+      },
+      "basicPromo": {
+       "source": "EUR",
+       "origin": 2576.7,
+       "raw": 2576.7,
+       "value": "2577",
+       "formatted": "2577 &euro;"
+      },
+      "smart": {
+       "source": "EUR",
+       "origin": 3290,
+       "raw": 3290,
+       "value": "3290",
+       "formatted": "3290 &euro;"
+      },
+      "smartPromo": {
+       "source": "EUR",
+       "origin": 2961,
+       "raw": 2961,
+       "value": "2961",
+       "formatted": "2961 &euro;"
+      },
+      "discount": 10,
+      "difference": 329
+     }
+    },
+    "offer": {
+     "code": "VTM",
+     "longName": "Résidence Le Machu Pichu",
+     "name": "Le Machu Pichu",
+     "url": "fp_VTM_location-le-machu-pichu",
+     "uri": "?season=WINTER&hc=VTM25&duree=7&dated=2027-02-13&dateuser=1&nba=2&nbc=0&nbb=0"
+    },
+    "housing": {
+     "code": "VTM25",
+     "numberOfBedrooms": 1,
+     "housingType": {
+      "code": "3",
+      "name": "Appartement"
+     },
+     "housingFormula": {
+      "code": "Residence",
+      "name": "Résidence"
+     },
+     "name": "5 personnes - 1 chambre"
+    },
+    "destination": {
+     "code": "187",
+     "name": "Val-Thorens"
+    },
+    "city": {
+     "code": "SAINT_MARTIN_DE_BELLEVILLE",
+     "name": "Les Belleville"
+    },
+    "picto": [
+     {
+      "code": "SKIPIED",
+      "name": "Skis aux pieds",
+      "paying": "0"
+     },
+     {
+      "code": "WIFIAPPT",
+      "name": "Wi-Fi dans les hébergements",
+      "paying": "0"
+     },
+     {
+      "code": "RESTAU",
+      "name": "Restaurant",
+      "paying": "1"
+     },
+     {
+      "code": "PETS",
+      "name": "Animaux domestiques admis",
+      "paying": "1"
+     },
+     {
+      "code": "PDJT",
+      "name": "Petit-déjeuner",
+      "paying": "1"
+     },
+     {
+      "code": "PARKINGPAYANT",
+      "name": "Parking payant",
+      "paying": "1"
+     }
+    ],
+    "brandedFares": [
+     {
+      "code": "BASIC",
+      "flexDate": "",
+      "priceName": "Tarif non flexible"
+     },
+     {
+      "code": "SMART00",
+      "flexDate": "0",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART02",
+      "flexDate": "3",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART07",
+      "flexDate": "8",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART14",
+      "flexDate": "15",
+      "priceName": "Tarif flexible"
+     },
+     {
+      "code": "SMART30",
+      "flexDate": "31",
+      "priceName": "Tarif flexible"
+     }
+    ]
+   }
+  }
+ }
+}

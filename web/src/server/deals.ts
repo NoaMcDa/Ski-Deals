@@ -1,0 +1,389 @@
+/**
+ * Live deals for a Party. Works out which searches the Party needs (one site, one resort,
+ * one week each), runs the ones that are missing or stale a few at a time, keeps every
+ * answer in a cache shared by all Parties, and builds the deals from what is cached.
+ *
+ * Searches run in small batches so one request stays well inside Cloudflare's limits; the
+ * browser keeps asking for the next batch until nothing is pending.
+ */
+import type { IsoDate, Party } from '../lib';
+import { candidateStarts, type Deal, type DealsView } from '../app/deals';
+import { RESORTS } from '../app/resorts';
+import { assembleDeals, type Batch, type SourceMeta } from './assemble';
+import { FALLBACK_RATES, fetchRates, type RatesInfo } from './sources/fx';
+import { RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceLimits, type SourceOffer } from './sources/types';
+
+export interface CacheRow {
+  key: string;
+  fetchedAt: string;
+  /** The offers a search returned, or the exchange rates for the "fx" row. */
+  data: unknown;
+  error: string | null;
+}
+
+export interface OfferCache {
+  getMany(keys: string[]): Promise<CacheRow[]>;
+  put(row: CacheRow): Promise<void>;
+  /** Rows whose key starts with `prefix`, oldest first. */
+  list(prefix: string, limit: number): Promise<CacheRow[]>;
+  remove(key: string): Promise<void>;
+}
+
+export interface DealDeps {
+  cache: OfferCache;
+  sources: readonly Source[];
+  ctx: SourceContext;
+  now?: () => Date;
+  /** The secret the browser collector sends. Without it the collect routes are closed. */
+  collectorKey?: string;
+}
+
+interface Job {
+  key: string;
+  source: Source;
+  q: SearchQuery;
+}
+
+/** Prices are per person for two sharing, the way most sites quote them. */
+export const PEOPLE = 2;
+const FRESH_MS = 12 * 3600_000; // a good answer is reused for 12 hours
+const RETRY_MS = 20 * 60_000; // a failed search is tried again after 20 minutes
+const FX_KEY = 'fx';
+const BATCH = 8; // searches per request
+const JOB_TIMEOUT_MS = 45_000;
+
+function jobsFor(party: Party, sources: readonly Source[]): { jobs: Job[]; starts: IsoDate[] } {
+  const s = party.settings;
+  const starts = candidateStarts(party);
+  const resorts = RESORTS.filter((r) => !s.destinationCountries.length || s.destinationCountries.includes(r.country));
+  const group = Math.min(8, Math.max(PEOPLE, party.members.size));
+  const jobs = new Map<string, Job>();
+  for (const start of starts) {
+    for (const source of sources) {
+      if (source.supplierId ? !s.packageSuppliers.includes(source.supplierId) : false) continue;
+      const lodgingOnly = !source.supplierId && source.supplies.includes('lodging');
+      if (lodgingOnly && !s.includeSelfAssembled) continue;
+      const flightsOnly = source.supplies.length === 1 && source.supplies[0] === 'flight';
+      const transferOnly = source.supplies.length === 1 && source.supplies[0] === 'transfer';
+      for (const r of resorts) {
+        if (!source.resorts.includes(r.id)) continue;
+        // One flight search per airport serves every resort that airport feeds.
+        const place = flightsOnly ? `air:${RESORT_AIRPORT[r.id]}` : r.id;
+        // A transfer is a whole vehicle, so it is priced for the group that will share it.
+        const adults = transferOnly ? group : PEOPLE;
+        const key = [source.id, place, start, s.tripNights, adults, s.departureAirport].join('|');
+        if (!jobs.has(key)) {
+          jobs.set(key, { key, source, q: { resortId: r.id, start, nights: s.tripNights, adults, from: s.departureAirport } });
+        }
+      }
+    }
+  }
+  return { jobs: [...jobs.values()], starts };
+}
+
+type State = 'done' | 'failed' | 'pending' | 'deferred';
+
+function stateOf(row: CacheRow | undefined, now: number, limits?: SourceLimits): State {
+  if (!row) return 'pending';
+  const age = now - Date.parse(row.fetchedAt);
+  // A rate-limited site's failures are not retried on a timer; its pause decides when to ask again.
+  if (row.error) return age < RETRY_MS ? 'failed' : 'pending';
+  return age < (limits?.freshMs ?? FRESH_MS) ? 'done' : 'pending';
+}
+
+/** How much a rate-limited site has been asked, kept in the cache under "limit:<source id>". */
+interface Usage {
+  lastAt: number;
+  day: string;
+  count: number;
+  failures: number;
+  pausedUntil: number;
+}
+
+const limitKey = (id: string) => `limit:${id}`;
+const NO_USAGE: Usage = { lastAt: 0, day: '', count: 0, failures: 0, pausedUntil: 0 };
+const usageOf = (row: CacheRow | undefined): Usage => ({ ...NO_USAGE, ...((row?.data as Partial<Usage> | null) ?? {}) });
+
+/** Whether a rate-limited site may be asked right now. */
+function mayAsk(limits: SourceLimits, u: Usage, now: number): boolean {
+  if (now < u.pausedUntil || now - u.lastAt < limits.minGapMs) return false;
+  return u.day !== new Date(now).toISOString().slice(0, 10) || u.count < limits.perDay;
+}
+
+/**
+ * Each job's state. For a rate-limited site at most one job is pending at a time, and only
+ * when the site may be asked; its other jobs are deferred, which does not hold up the search.
+ */
+function states(jobs: Job[], cached: Map<string, CacheRow>, now: number): Map<string, State> {
+  const out = new Map<string, State>();
+  const taken = new Set<string>();
+  for (const j of jobs) {
+    const limits = j.source.limits;
+    let st = stateOf(cached.get(j.key), now, limits);
+    if (isRemote(j.source)) {
+      // Read by the collector, never by the server: it waits, and never holds up the search.
+      if (st !== 'done') st = cached.get(j.key)?.error && st === 'failed' ? 'failed' : 'deferred';
+    } else if (limits && st !== 'done') {
+      const free = !taken.has(j.source.id) && mayAsk(limits, usageOf(cached.get(limitKey(j.source.id))), now);
+      // Missing, stale or failed: all wait for the site's next turn.
+      st = free ? 'pending' : cached.get(j.key)?.error ? 'failed' : 'deferred';
+      if (free) taken.add(j.source.id);
+    }
+    out.set(j.key, st);
+  }
+  return out;
+}
+
+/** Read by a collector outside Cloudflare, never by the server. */
+const isRemote = (s: Source) => !!(s.browser || s.offsite);
+
+const wantKey = (jobKey: string) => `want:${jobKey}`;
+
+const allKeys = (jobs: Job[], sources: readonly Source[]) =>
+  [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)), ...jobs.map((j) => j.key),
+    ...jobs.filter((j) => isRemote(j.source)).map((j) => wantKey(j.key))];
+
+async function rows(cache: OfferCache, keys: string[]): Promise<Map<string, CacheRow>> {
+  return new Map((await cache.getMany(keys)).map((r) => [r.key, r]));
+}
+
+function ratesFrom(row: CacheRow | undefined): RatesInfo {
+  const r = row && !row.error ? (row.data as RatesInfo | null) : null;
+  return r?.perUnit?.EUR ? r : FALLBACK_RATES;
+}
+
+/** The Party's deals from what is cached now, and how much of the search is still to run. */
+export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView> {
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const { jobs, starts } = jobsFor(party, deps.sources);
+  const cached = await rows(deps.cache, allKeys(jobs, deps.sources));
+  const rates = ratesFrom(cached.get(FX_KEY));
+  const state = states(jobs, cached, now);
+
+  const batches: Batch[] = [];
+  const perSource = new Map<string, DealsView['sources'][number]>();
+  const count = { total: jobs.length, done: 0, failed: 0, pending: 0, deferred: 0 };
+  let newest: string | null = null;
+  for (const j of jobs) {
+    const row = cached.get(j.key);
+    const st = state.get(j.key)!;
+    count[st]++;
+    const paused = j.source.limits ? usageOf(cached.get(limitKey(j.source.id))).pausedUntil : 0;
+    const src = perSource.get(j.source.id) ?? { id: j.source.id, name: j.source.name, done: 0, failed: 0, pending: 0, deferred: 0, offers: 0,
+      lastError: null, pausedUntil: paused > now ? new Date(paused).toISOString() : null };
+    src[st]++;
+    // A stale answer is still shown while its replacement is fetched.
+    if (row && !row.error && Array.isArray(row.data)) {
+      const offers = row.data as SourceOffer[];
+      batches.push({ q: j.q, offers });
+      src.offers += offers.length;
+      if (!newest || row.fetchedAt > newest) newest = row.fetchedAt;
+    }
+    if (row?.error) src.lastError = row.error;
+    perSource.set(j.source.id, src);
+    // Leave a note for the collector: this search is wanted.
+    if (isRemote(j.source) && st !== 'done' && !cached.has(wantKey(j.key))) {
+      await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now).toISOString(), data: { source: j.source.id, jobKey: j.key, q: j.q }, error: null });
+    }
+  }
+
+  const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
+    [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
+  return {
+    deals: assembleDeals(party.settings, starts, batches, rates.perUnit, meta),
+    jobs: count,
+    sources: [...perSource.values()],
+    rates: { date: rates.date, perUnit: rates.perUnit, fallback: rates.fallback },
+    people: PEOPLE,
+    group: Math.min(8, Math.max(PEOPLE, party.members.size)),
+    fetchedAt: newest,
+  };
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('took too long')), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+async function noteAsk(cache: OfferCache, id: string, usage: Usage, now: number): Promise<Usage> {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const next = { ...usage, lastAt: now, day, count: usage.day === day ? usage.count + 1 : 1 };
+  await cache.put({ key: limitKey(id), fetchedAt: new Date(now).toISOString(), data: next, error: null });
+  return next;
+}
+
+/** Any refusal pauses the site for a long time, longer after each refusal in a row. */
+async function noteOutcome(cache: OfferCache, id: string, limits: SourceLimits, usage: Usage, refused: boolean, now: number) {
+  const failures = refused ? usage.failures + 1 : 0;
+  const pause = refused ? limits.cooldownMs[Math.min(failures, limits.cooldownMs.length) - 1] ?? 0 : 0;
+  await cache.put({ key: limitKey(id), fetchedAt: new Date(now).toISOString(), data: { ...usage, failures, pausedUntil: now + pause }, error: null });
+}
+
+/** Runs the next few missing or stale searches for the Party and stores their answers. */
+export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsView> {
+  const nowDate = deps.now?.() ?? new Date();
+  const now = nowDate.getTime();
+  const { jobs } = jobsFor(party, deps.sources);
+  const cached = await rows(deps.cache, allKeys(jobs, deps.sources));
+  const state = states(jobs, cached, now);
+
+  if (stateOf(cached.get(FX_KEY), now) === 'pending') {
+    try {
+      await deps.cache.put({ key: FX_KEY, fetchedAt: nowDate.toISOString(), data: await fetchRates(deps.ctx), error: null });
+    } catch (e) {
+      await deps.cache.put({ key: FX_KEY, fetchedAt: nowDate.toISOString(), data: null, error: e instanceof Error ? e.message : 'failed' });
+    }
+  }
+
+  // At most one search per site in a batch, so no site gets parallel requests from us.
+  const picked: Job[] = [];
+  const busy = new Set<string>();
+  for (const j of jobs) {
+    if (picked.length >= BATCH) break;
+    if (busy.has(j.source.id) || state.get(j.key) !== 'pending') continue;
+    busy.add(j.source.id);
+    picked.push(j);
+  }
+
+  const stamp = () => (deps.now?.() ?? new Date()).toISOString();
+  await Promise.all(picked.map(async (j) => {
+    const limits = j.source.limits;
+    // Count the request before sending it, so a crash or a parallel visit cannot send extra ones.
+    const usage = limits ? await noteAsk(deps.cache, j.source.id, usageOf(cached.get(limitKey(j.source.id))), now) : NO_USAGE;
+    let row: CacheRow;
+    try {
+      const offers = await withTimeout(j.source.search(j.q, deps.ctx), JOB_TIMEOUT_MS);
+      row = { key: j.key, fetchedAt: stamp(), data: offers, error: null };
+    } catch (e) {
+      row = { key: j.key, fetchedAt: stamp(), data: null, error: (e instanceof Error ? e.message : 'failed').slice(0, 200) };
+    }
+    await deps.cache.put(row);
+    if (limits) await noteOutcome(deps.cache, j.source.id, limits, usage, !!row.error, now);
+  }));
+  return dealsView(party, deps);
+}
+
+export async function findDeal(party: Party, dealId: string, deps: DealDeps): Promise<Deal | null> {
+  return (await dealsView(party, deps)).deals.find((d) => d.id === dealId) ?? null;
+}
+
+// ----- the browser collector -----
+
+interface Want {
+  source: string;
+  jobKey: string;
+  q: SearchQuery;
+}
+
+export interface CollectJob {
+  key: string;
+  q: SearchQuery;
+  /** Only for a browser source: the page to open and how to read it. */
+  url?: string;
+  rowsScript?: string;
+  readyText?: readonly string[];
+  blockedText?: readonly string[];
+}
+
+/**
+ * Hands the collector its next page to read for a browser source, or null with the reason:
+ * nothing is wanted, the site is paused after a robot check, or it is not yet its turn.
+ */
+export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ job: CollectJob | null; reason?: string; retryAt?: string }> {
+  const source = deps.sources.find((s) => s.id === sourceId);
+  if (!source || !isRemote(source)) return { job: null, reason: 'not a collector source' };
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const usage = usageOf((await deps.cache.getMany([limitKey(sourceId)]))[0]);
+  const limits = source.limits;
+  if (limits && !mayAsk(limits, usage, now)) {
+    if (now < usage.pausedUntil) return { job: null, reason: 'paused after a refusal', retryAt: new Date(usage.pausedUntil).toISOString() };
+    const gapEnds = usage.lastAt + limits.minGapMs;
+    return now < gapEnds
+      ? { job: null, reason: 'too soon after the last page', retryAt: new Date(gapEnds).toISOString() }
+      : { job: null, reason: 'daily limit reached' };
+  }
+  const wants = await deps.cache.list(`want:${sourceId}|`, 50);
+  const answers = await rows(deps.cache, wants.map((w) => (w.data as Want).jobKey));
+  for (const w of wants) {
+    const want = w.data as Want;
+    // Someone may have filled it meanwhile, or it was tried and failed a moment ago.
+    if (stateOf(answers.get(want.jobKey), now, limits) !== 'pending') {
+      if (stateOf(answers.get(want.jobKey), now, limits) === 'done') await deps.cache.remove(w.key);
+      continue;
+    }
+    await noteAsk(deps.cache, sourceId, usage, now);
+    const b = source.browser;
+    return { job: { key: want.jobKey, q: want.q, ...(b ? { url: b.url(want.q), rowsScript: b.rowsScript, readyText: b.readyText, blockedText: b.blockedText } : {}) } };
+  }
+  return { job: null, reason: 'nothing is wanted' };
+}
+
+const PARTS: readonly string[] = ['flight', 'lodging', 'transfer', 'liftPass', 'gear', 'food'];
+const CURRENCIES: readonly string[] = ['EUR', 'ILS', 'GBP', 'USD', 'CHF'];
+const text = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : '');
+
+/** Offers posted by the off-site collector: keep only well-formed ones for the resort that was asked. */
+function cleanOffers(raw: unknown, source: Source, q: SearchQuery): SourceOffer[] {
+  const out: SourceOffer[] = [];
+  for (const x of Array.isArray(raw) ? raw.slice(0, 12) : []) {
+    const o = x as Partial<SourceOffer> | null;
+    if (!o || o.resortId !== q.resortId || typeof o.pricePerPerson !== 'number' || !(o.pricePerPerson > 0) || o.pricePerPerson > 1e6) continue;
+    if (!CURRENCIES.includes(String(o.currency)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(o.start)) || !Number.isInteger(o.nights)) continue;
+    const includes = Array.isArray(o.includes) ? o.includes.filter((p) => PARTS.includes(p)) : [];
+    const url = text(o.url, 600);
+    if (!includes.length || !text(o.ref, 120) || !/^https:\/\//.test(url)) continue;
+    out.push({
+      source: source.id, ref: text(o.ref, 120), resortId: q.resortId, start: o.start!, nights: o.nights!, title: text(o.title, 160) || source.name,
+      includes, pricePerPerson: o.pricePerPerson, currency: o.currency!, url,
+      ...(text(o.lodging, 80) ? { lodging: text(o.lodging, 80) } : {}), ...(typeof o.liftM === 'number' ? { liftM: o.liftM } : {}),
+      ...(text(o.cancelText, 200) ? { cancelText: text(o.cancelText, 200) } : {}), ...(text(o.note, 300) ? { note: text(o.note, 300) } : {}),
+    });
+  }
+  return out;
+}
+
+/** Stores what the collector read for a job it was handed. A robot check pauses the source. */
+export async function collectResult(sourceId: string, body: { key?: unknown; rows?: unknown; offers?: unknown; blocked?: unknown; error?: unknown }, deps: DealDeps) {
+  const source = deps.sources.find((s) => s.id === sourceId);
+  const key = String(body.key ?? '');
+  const want = (await deps.cache.getMany([wantKey(key)]))[0]?.data as Want | undefined;
+  if (!source || !isRemote(source) || !want || want.source !== sourceId) return { stored: false, reason: 'no such job' };
+  const nowDate = deps.now?.() ?? new Date();
+  const now = nowDate.getTime();
+  const blocked = body.blocked === true;
+  let row: CacheRow;
+  if (blocked || body.error) {
+    row = { key, fetchedAt: nowDate.toISOString(), data: null, error: blocked ? `${sourceId}: the site showed a robot check` : `${sourceId}: ${String(body.error).slice(0, 150)}` };
+  } else {
+    const texts = Array.isArray(body.rows) ? body.rows.filter((x): x is string => typeof x === 'string').slice(0, 400) : [];
+    const data = source.browser ? source.browser.parse(texts, want.q) : cleanOffers(body.offers, source, want.q);
+    row = { key, fetchedAt: nowDate.toISOString(), data, error: null };
+  }
+  await deps.cache.put(row);
+  if (!row.error) await deps.cache.remove(wantKey(key));
+  if (source.limits) {
+    const usage = usageOf((await deps.cache.getMany([limitKey(sourceId)]))[0]);
+    // Only a robot check pauses the source; a page that failed to load is simply tried later.
+    await noteOutcome(deps.cache, sourceId, source.limits, usage, blocked, now);
+  }
+  return { stored: true, offers: Array.isArray(row.data) ? row.data.length : 0, paused: blocked };
+}
+
+/** A cache kept in memory, for tests and local experiments. */
+export class MemoryCache implements OfferCache {
+  rows = new Map<string, CacheRow>();
+  async getMany(keys: string[]) {
+    return keys.map((k) => this.rows.get(k)).filter((r): r is CacheRow => !!r);
+  }
+  async put(row: CacheRow) {
+    this.rows.set(row.key, JSON.parse(JSON.stringify(row)) as CacheRow);
+  }
+  async list(prefix: string, limit: number) {
+    return [...this.rows.values()].filter((r) => r.key.startsWith(prefix)).sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt)).slice(0, limit);
+  }
+  async remove(key: string) {
+    this.rows.delete(key);
+  }
+}
