@@ -2,14 +2,14 @@
 import { SourceError, type PartKey, type SearchQuery, type Source, type SourceOffer } from './sources/types';
 
 /** A source that answers from a fixed price list and counts its searches. */
-function fake(id: string, resorts: string[], includes: PartKey[], price: number, currency: SourceOffer['currency'],
-  extra: Partial<Source> & { fail?: boolean; liftM?: number } = {}): Source & { calls: SearchQuery[] } {
+export function fake(id: string, resorts: string[], includes: PartKey[], price: number, currency: SourceOffer['currency'],
+  extra: Partial<Source> & { fail?: boolean; liftM?: number } = {}): Source & { calls: SearchQuery[]; fail?: boolean } {
   const calls: SearchQuery[] = [];
   return {
     id, name: id, website: `${id}.example`, resorts, supplies: includes, calls, ...extra,
     async search(q) {
       calls.push(q);
-      if (extra.fail) throw new SourceError(id, 'site answered 403');
+      if (this.fail) throw new SourceError(id, 'site answered 403');
       if (!resorts.includes(q.resortId)) return [];
       return [{ source: id, ref: `${q.resortId}-a`, resortId: q.resortId, start: q.start, nights: q.nights, title: `${id} ${q.resortId}`,
         lodging: includes.includes('lodging') ? 'apartment' : undefined, includes, pricePerPerson: price, currency,

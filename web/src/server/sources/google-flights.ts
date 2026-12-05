@@ -142,25 +142,22 @@ const source: Source = {
   website: 'google.com/travel/flights',
   resorts: Object.keys(RESORT_AIRPORT),
   supplies: ['flight'],
+  // About 20 requests within a few minutes got a home network flagged as "unusual traffic" for
+  // hours, which also blocked ordinary browser use of Google Flights there. So: one request every
+  // 5 minutes at most, 12 a day, answers kept for 2 days, and a long stop after any refusal.
+  limits: { minGapMs: 5 * 60_000, perDay: 12, freshMs: 48 * 3600_000, cooldownMs: [24 * 3600_000, 72 * 3600_000, 7 * 24 * 3600_000] },
   async search(q, ctx) {
     const to = RESORT_AIRPORT[q.resortId];
     if (!to || to === q.from) return [];
     const back = addDays(q.start, q.nights);
     const url = searchUrl(q.from, to, q.start, back, q.adults);
-    // The RPC now and then answers a bare error code ([13] or [9]) for a request that works a second
-    // later, so try up to three times.
-    for (let attempt = 1; ; attempt++) {
-      const res = await request(ctx, ID, `${ENDPOINT}?hl=en&curr=${CURRENCY}`, {
-        headers: { 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },
-        body: new URLSearchParams({ 'f.req': buildFreq(q.from, to, q.start, back, q.adults) }),
-      });
-      try {
-        return parseOffers(await res.text(), q, url);
-      } catch (e) {
-        if (attempt >= 3 || !(e instanceof SourceError) || !e.message.includes(TRANSIENT)) throw e;
-        await new Promise((r) => setTimeout(r, 800 * attempt));
-      }
-    }
+    // One request and no retry: a bare error code ([13] or [9]) is how Google starts refusing, and
+    // asking again only makes the refusal last longer. The server backs off (see `limits`).
+    const res = await request(ctx, ID, `${ENDPOINT}?hl=en&curr=${CURRENCY}`, {
+      headers: { 'content-type': 'application/x-www-form-urlencoded;charset=utf-8' },
+      body: new URLSearchParams({ 'f.req': buildFreq(q.from, to, q.start, back, q.adults) }),
+    });
+    return parseOffers(await res.text(), q, url);
   },
 };
 

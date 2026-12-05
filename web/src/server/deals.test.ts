@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Party, priceRange } from '../lib';
 import { dealsView, MemoryCache, refreshDeals, type DealDeps } from './deals';
-import { fakeSources } from './fakes';
+import { fake, fakeSources } from './fakes';
 
 const RATES = { amount: 1, base: 'EUR', date: '2026-12-04', rates: { ILS: 4, GBP: 0.8, USD: 1, CHF: 1 } };
 
@@ -117,5 +117,74 @@ describe('live deals', () => {
     const sun = v.deals.find((d) => d.offer.source === 'sunweb')!;
     expect(sun.parts[0]).toMatchObject({ label: 'Flight', included: false, estimate: true, price: 1320, source: 'Estimate' });
     expect(v.deals.find((d) => d.offer.source === 'clubmed')!.parts[0]!.included).toBe(true);
+  });
+});
+
+describe('a rate-limited site', () => {
+  const HOUR = 3600_000;
+  const limits = { minGapMs: 5 * 60_000, perDay: 3, freshMs: 48 * HOUR, cooldownMs: [24 * HOUR, 72 * HOUR] };
+
+  /** The usual sites plus "careful", a second flight site with limits, cheaper than "flights". */
+  function limited(fail = false) {
+    const s = setup();
+    const careful = fake('careful', ['val-thorens', 'la-plagne', 'livigno'], ['flight'], 250, 'EUR', { limits, fail });
+    s.deps.sources = [...fakeSources(), careful];
+    const run = async () => {
+      let v = await refreshDeals(s.party, s.deps);
+      for (let i = 0; i < 20 && v.jobs.pending > 0; i++) v = await refreshDeals(s.party, s.deps);
+      return v;
+    };
+    return { ...s, careful, run };
+  }
+
+  it('is asked once per visit, and the search does not wait for it', async () => {
+    const { careful, run } = limited();
+    const v = await run();
+    expect(careful.calls.length).toBe(1);
+    expect(v.jobs.pending).toBe(0);
+    expect(v.sources.find((s) => s.id === 'careful')).toMatchObject({ done: 1, deferred: 1, pausedUntil: null });
+    // Deals are complete meanwhile: the other flight site covers the airport that is still waiting.
+    expect(v.deals.find((d) => d.resort.id === 'livigno')!.parts[0]).toMatchObject({ source: 'flights', price: 1200 });
+    expect(v.deals.find((d) => d.resort.id === 'val-thorens' && d.offer.source === 'sunweb')!.parts[0]).toMatchObject({ source: 'careful', price: 1000 });
+  });
+
+  it('keeps a gap between requests and stops at the daily cap', async () => {
+    const { careful, run, now } = limited();
+    await run();
+    await run();
+    expect(careful.calls.length).toBe(1); // a second visit right away sends nothing
+    now.t += 6 * 60_000;
+    await run();
+    expect(careful.calls.length).toBe(2); // the second airport, after the gap
+    now.t += 49 * HOUR; // both answers are stale now, and it is a new day
+    for (let i = 0; i < 6; i++) { await run(); now.t += 6 * 60_000; }
+    expect(careful.calls.length).toBe(2 + 2); // only the two stale searches, well under the cap of 3 a day
+  });
+
+  it('never sends more than the daily cap', async () => {
+    const { careful, run, now, party, deps } = limited();
+    // Three weeks to search means six flight searches for this site, but only 3 requests a day.
+    party.settings = { ...party.settings, windowStart: '2027-02-06', windowEnd: '2027-02-27' };
+    for (let i = 0; i < 12; i++) { await run(); now.t += 6 * 60_000; }
+    expect(careful.calls.length).toBe(3);
+    expect((await dealsView(party, deps)).sources.find((s) => s.id === 'careful')!.deferred).toBeGreaterThan(0);
+  });
+
+  it('pauses for a day after one refusal, and longer after the next', async () => {
+    const { careful, run, now } = limited(true);
+    let v = await run();
+    expect(careful.calls.length).toBe(1);
+    expect(v.sources.find((s) => s.id === 'careful')!.pausedUntil).toBe(new Date(now.t + 24 * HOUR).toISOString());
+    for (let i = 0; i < 10; i++) { now.t += 2 * HOUR; await run(); }
+    expect(careful.calls.length).toBe(1); // 20 hours of visits: nothing sent
+    now.t += 5 * HOUR;
+    v = await run();
+    expect(careful.calls.length).toBe(2); // one try after the pause
+    expect(v.sources.find((s) => s.id === 'careful')!.pausedUntil).toBe(new Date(now.t + 72 * HOUR).toISOString());
+    careful.fail = false;
+    now.t += 73 * HOUR;
+    v = await run();
+    expect(careful.calls.length).toBe(3);
+    expect(v.sources.find((s) => s.id === 'careful')).toMatchObject({ done: 1, pausedUntil: null });
   });
 });

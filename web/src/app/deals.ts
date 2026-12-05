@@ -60,8 +60,14 @@ export interface Deal {
 export interface DealsView {
   deals: Deal[];
   /** Searches (one site, one resort, one week) needed for this Party. */
-  jobs: { total: number; done: number; failed: number; pending: number };
-  sources: { id: string; name: string; done: number; failed: number; pending: number; offers: number; lastError: string | null }[];
+  /** `deferred` searches wait for a rate-limited site's next turn; they do not hold up the search. */
+  jobs: { total: number; done: number; failed: number; pending: number; deferred: number };
+  sources: {
+    id: string; name: string; done: number; failed: number; pending: number; deferred: number; offers: number;
+    lastError: string | null;
+    /** Set while a rate-limited site is paused after a refusal. */
+    pausedUntil: string | null;
+  }[];
   /** Shekels per unit of each currency, and the day they are from. */
   rates: { date: string; perUnit: Record<string, number>; fallback: boolean };
   /** Prices are per person for this many sharing. */

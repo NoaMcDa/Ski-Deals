@@ -64,7 +64,7 @@ describe('google-flights search', () => {
     const err = `)]}'\n\n[["wrb.fr",null,null,null,null,[13]]]\n`;
     const ctx = replay([{ match: 'GetShoppingResults', body: err }]);
     await expect(source.search(q, ctx)).rejects.toBeInstanceOf(SourceError);
-    expect(ctx.calls).toHaveLength(3); // retried twice
+    expect(ctx.calls).toHaveLength(1); // never retried
     await expect(source.search(q, replay([{ match: 'GetShoppingResults', body: '<html>sorry</html>' }]))).rejects.toBeInstanceOf(SourceError);
     await expect(source.search(q, replay([{ match: 'GetShoppingResults', status: 429, body: '' }]))).rejects.toBeInstanceOf(SourceError);
   });

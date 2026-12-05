@@ -11,7 +11,7 @@ import { candidateStarts, type Deal, type DealsView } from '../app/deals';
 import { RESORTS } from '../app/resorts';
 import { assembleDeals, type Batch, type SourceMeta } from './assemble';
 import { FALLBACK_RATES, fetchRates, type RatesInfo } from './sources/fx';
-import { RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceOffer } from './sources/types';
+import { RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceLimits, type SourceOffer } from './sources/types';
 
 export interface CacheRow {
   key: string;
@@ -76,14 +76,58 @@ function jobsFor(party: Party, sources: readonly Source[]): { jobs: Job[]; start
   return { jobs: [...jobs.values()], starts };
 }
 
-type State = 'done' | 'failed' | 'pending';
+type State = 'done' | 'failed' | 'pending' | 'deferred';
 
-function stateOf(row: CacheRow | undefined, now: number): State {
+function stateOf(row: CacheRow | undefined, now: number, limits?: SourceLimits): State {
   if (!row) return 'pending';
   const age = now - Date.parse(row.fetchedAt);
+  // A rate-limited site's failures are not retried on a timer; its pause decides when to ask again.
   if (row.error) return age < RETRY_MS ? 'failed' : 'pending';
-  return age < FRESH_MS ? 'done' : 'pending';
+  return age < (limits?.freshMs ?? FRESH_MS) ? 'done' : 'pending';
 }
+
+/** How much a rate-limited site has been asked, kept in the cache under "limit:<source id>". */
+interface Usage {
+  lastAt: number;
+  day: string;
+  count: number;
+  failures: number;
+  pausedUntil: number;
+}
+
+const limitKey = (id: string) => `limit:${id}`;
+const NO_USAGE: Usage = { lastAt: 0, day: '', count: 0, failures: 0, pausedUntil: 0 };
+const usageOf = (row: CacheRow | undefined): Usage => ({ ...NO_USAGE, ...((row?.data as Partial<Usage> | null) ?? {}) });
+
+/** Whether a rate-limited site may be asked right now. */
+function mayAsk(limits: SourceLimits, u: Usage, now: number): boolean {
+  if (now < u.pausedUntil || now - u.lastAt < limits.minGapMs) return false;
+  return u.day !== new Date(now).toISOString().slice(0, 10) || u.count < limits.perDay;
+}
+
+/**
+ * Each job's state. For a rate-limited site at most one job is pending at a time, and only
+ * when the site may be asked; its other jobs are deferred, which does not hold up the search.
+ */
+function states(jobs: Job[], cached: Map<string, CacheRow>, now: number): Map<string, State> {
+  const out = new Map<string, State>();
+  const taken = new Set<string>();
+  for (const j of jobs) {
+    const limits = j.source.limits;
+    let st = stateOf(cached.get(j.key), now, limits);
+    if (limits && st !== 'done') {
+      const free = !taken.has(j.source.id) && mayAsk(limits, usageOf(cached.get(limitKey(j.source.id))), now);
+      // Missing, stale or failed: all wait for the site's next turn.
+      st = free ? 'pending' : cached.get(j.key)?.error ? 'failed' : 'deferred';
+      if (free) taken.add(j.source.id);
+    }
+    out.set(j.key, st);
+  }
+  return out;
+}
+
+const allKeys = (jobs: Job[], sources: readonly Source[]) =>
+  [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)), ...jobs.map((j) => j.key)];
 
 async function rows(cache: OfferCache, keys: string[]): Promise<Map<string, CacheRow>> {
   return new Map((await cache.getMany(keys)).map((r) => [r.key, r]));
@@ -98,18 +142,21 @@ function ratesFrom(row: CacheRow | undefined): RatesInfo {
 export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView> {
   const now = (deps.now?.() ?? new Date()).getTime();
   const { jobs, starts } = jobsFor(party, deps.sources);
-  const cached = await rows(deps.cache, [FX_KEY, ...jobs.map((j) => j.key)]);
+  const cached = await rows(deps.cache, allKeys(jobs, deps.sources));
   const rates = ratesFrom(cached.get(FX_KEY));
+  const state = states(jobs, cached, now);
 
   const batches: Batch[] = [];
   const perSource = new Map<string, DealsView['sources'][number]>();
-  const count = { total: jobs.length, done: 0, failed: 0, pending: 0 };
+  const count = { total: jobs.length, done: 0, failed: 0, pending: 0, deferred: 0 };
   let newest: string | null = null;
   for (const j of jobs) {
     const row = cached.get(j.key);
-    const st = stateOf(row, now);
+    const st = state.get(j.key)!;
     count[st]++;
-    const src = perSource.get(j.source.id) ?? { id: j.source.id, name: j.source.name, done: 0, failed: 0, pending: 0, offers: 0, lastError: null };
+    const paused = j.source.limits ? usageOf(cached.get(limitKey(j.source.id))).pausedUntil : 0;
+    const src = perSource.get(j.source.id) ?? { id: j.source.id, name: j.source.name, done: 0, failed: 0, pending: 0, deferred: 0, offers: 0,
+      lastError: null, pausedUntil: paused > now ? new Date(paused).toISOString() : null };
     src[st]++;
     // A stale answer is still shown while its replacement is fetched.
     if (row && !row.error && Array.isArray(row.data)) {
@@ -147,7 +194,8 @@ export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsV
   const nowDate = deps.now?.() ?? new Date();
   const now = nowDate.getTime();
   const { jobs } = jobsFor(party, deps.sources);
-  const cached = await rows(deps.cache, [FX_KEY, ...jobs.map((j) => j.key)]);
+  const cached = await rows(deps.cache, allKeys(jobs, deps.sources));
+  const state = states(jobs, cached, now);
 
   if (stateOf(cached.get(FX_KEY), now) === 'pending') {
     try {
@@ -162,13 +210,21 @@ export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsV
   const busy = new Set<string>();
   for (const j of jobs) {
     if (picked.length >= BATCH) break;
-    if (busy.has(j.source.id) || stateOf(cached.get(j.key), now) !== 'pending') continue;
+    if (busy.has(j.source.id) || state.get(j.key) !== 'pending') continue;
     busy.add(j.source.id);
     picked.push(j);
   }
 
   const stamp = () => (deps.now?.() ?? new Date()).toISOString();
   await Promise.all(picked.map(async (j) => {
+    const limits = j.source.limits;
+    let usage = usageOf(cached.get(limitKey(j.source.id)));
+    if (limits) {
+      // Count the request before sending it, so a crash or a parallel visit cannot send extra ones.
+      const day = new Date(now).toISOString().slice(0, 10);
+      usage = { ...usage, lastAt: now, day, count: usage.day === day ? usage.count + 1 : 1 };
+      await deps.cache.put({ key: limitKey(j.source.id), fetchedAt: stamp(), data: usage, error: null });
+    }
     let row: CacheRow;
     try {
       const offers = await withTimeout(j.source.search(j.q, deps.ctx), JOB_TIMEOUT_MS);
@@ -177,6 +233,12 @@ export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsV
       row = { key: j.key, fetchedAt: stamp(), data: null, error: (e instanceof Error ? e.message : 'failed').slice(0, 200) };
     }
     await deps.cache.put(row);
+    if (limits) {
+      // Any refusal pauses the site for a long time, longer after each refusal in a row.
+      const failures = row.error ? usage.failures + 1 : 0;
+      const pause = row.error ? limits.cooldownMs[Math.min(failures, limits.cooldownMs.length) - 1] ?? 0 : 0;
+      await deps.cache.put({ key: limitKey(j.source.id), fetchedAt: stamp(), data: { ...usage, failures, pausedUntil: now + pause }, error: null });
+    }
   }));
   return dealsView(party, deps);
 }

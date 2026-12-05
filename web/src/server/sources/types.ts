@@ -69,10 +69,27 @@ export interface Source {
   /** The app's package supplier id (lib/suppliers.ts) when this source sells packages; absent for single parts. */
   supplierId?: string;
   /**
+   * For a site that punishes frequent automated requests (it may flag the whole network
+   * address). The server then asks it rarely, never retries, and stops for a long time after
+   * any refusal. Sources without limits are asked whenever an answer is missing or stale.
+   */
+  limits?: SourceLimits;
+  /**
    * Runs one search. Returns [] when the site has nothing for these dates.
    * Throws SourceError when the site refuses, changes shape, or times out.
    */
   search(q: SearchQuery, ctx: SourceContext): Promise<SourceOffer[]>;
+}
+
+export interface SourceLimits {
+  /** Shortest time between two requests to the site, across all Parties. */
+  minGapMs: number;
+  /** Most requests in one calendar day (UTC). */
+  perDay: number;
+  /** How long a good answer is reused; longer than the default, to ask less often. */
+  freshMs: number;
+  /** How long to stop after the 1st, 2nd, 3rd... refusal in a row; the last value repeats. */
+  cooldownMs: readonly number[];
 }
 
 export class SourceError extends Error {

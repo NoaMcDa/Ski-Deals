@@ -1,10 +1,9 @@
 /**
  * Every site the app searches for deals. Add a source here once its adapter and tests exist.
  *
- * Not listed: google-flights.ts. Google answers a few dozen plain requests and then flags the
- * whole network address as "unusual traffic", which also blocks ordinary browser use of Google
- * Flights from that address for a while. Do not turn it on without a plan for that; Kiwi.com
- * supplies flights instead.
+ * google-flights.ts carries `limits`: Google flags a network address after a few dozen plain
+ * requests, so the server asks it a few times a day at most and pauses it after any refusal.
+ * Kiwi.com answers every flight search, so deals never wait for Google.
  *
  * Not listed: pierre-vacances.ts. It works from Node, but the site's bot protection (Akamai)
  * answers 403 to every request from the Cloudflare Workers runtime, whatever the headers, so
@@ -12,6 +11,7 @@
  */
 import alps2alps from './alps2alps';
 import clubmed from './clubmed';
+import googleFlights from './google-flights';
 import issta from './issta';
 import kiwi from './kiwi';
 import liftpass3Vallees from './liftpass-3vallees';
@@ -33,6 +33,7 @@ export const SOURCES: readonly Source[] = [
   travelski,
   skiFrance,
   kiwi,
+  googleFlights,
   alps2alps,
   liftpass3Vallees,
   liftpassParadiski,
