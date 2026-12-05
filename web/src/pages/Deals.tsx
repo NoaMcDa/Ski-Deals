@@ -312,7 +312,7 @@ export default function Deals() {
           {starts.length > 1 && (
             <label className="sort">Dates
               <select value={start} onChange={(e) => { setStart(e.target.value); setLimit(PAGE); }}>
-                <option value="all">Any of {starts.length} start dates</option>
+                <option value="all">All dates ({starts.length} possible start days)</option>
                 {starts.map((d) => <option key={d} value={d}>{WEEKDAY[weekdayMon0(d)]} {span(d, addDays(d, s.tripNights))}</option>)}
               </select>
             </label>
@@ -320,7 +320,7 @@ export default function Deals() {
           {layout.resorts && resorts.length > 1 && (
             <label className="sort">Resort
               <select value={resort} onChange={(e) => { setResort(e.target.value); setLimit(PAGE); }}>
-                <option value="all">Any of {resorts.length} resorts</option>
+                <option value="all">All resorts ({resorts.length})</option>
                 {resorts.map((r) => <option key={r.id} value={r.id}>{r.name}: {r.n} deals from {ils(r.low)}</option>)}
               </select>
             </label>
