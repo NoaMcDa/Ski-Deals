@@ -224,3 +224,4 @@ __marimo__/
 
 # Node
 node_modules/
+!web/src/lib/
