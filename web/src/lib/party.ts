@@ -88,6 +88,8 @@ export interface PartySettings {
   includeSelfAssembled: boolean;
   /** Countries trips may go to. Empty means any European country (France, Italy, Austria first). */
   destinationCountries: string[];
+  /** Prefer lodging you can ski to and from. Missing means yes. */
+  skiInSkiOut?: boolean;
 }
 
 /** Checks settings and returns a cleaned copy (airport upper-cased). */

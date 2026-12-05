@@ -1,0 +1,77 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ApiError, createSample, forgetParty, loadParty, useAppState } from '../app/store';
+import { long } from '../app/format';
+
+export default function Home() {
+  const state = useAppState();
+  const navigate = useNavigate();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ids = Object.keys(state.keys);
+
+  useEffect(() => {
+    ids.forEach((id) => void loadParty(id));
+    // Load once per visit to this page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function trySample() {
+    setBusy(true);
+    try {
+      const id = await createSample();
+      navigate(`/p/${id}`);
+    } catch (e) {
+      if (e instanceof ApiError) setError(e.message);
+      else throw e;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="page">
+      <div className="stack-4">
+        <div className="eyebrow">Plan a ski trip as a group</div>
+        <h1>Your Parties</h1>
+        <p className="help">A Party is one trip. The admin sets the dates, destinations and budget ranges, everyone marks when they can go and what they can spend, then the group votes on resorts and deals.</p>
+      </div>
+      <Link className="btn primary big" to="/new">Create a Party</Link>
+      {error && <div className="error" role="alert">{error}</div>}
+      {ids.length === 0 && <p className="help">No Parties in this browser yet. Create one, open an invite link someone sent you, or try the sample Party.</p>}
+      {ids.map((id) => {
+        const v = state.views[id];
+        const err = state.errors[id];
+        if (!v) {
+          return (
+            <div key={id} className="card">
+              <p className="help">{err ? (err.status === 404 ? 'This Party no longer exists.' : `Can’t load this Party: ${err.message}`) : 'Loading…'}</p>
+              {err?.status === 404 && <button className="btn ghost" onClick={() => forgetParty(id)}>Remove from this list</button>}
+            </div>
+          );
+        }
+        const s = v.summary;
+        const p = v.party;
+        const status = !v.me ? 'Not a member' : v.me.status === 'pending' ? 'Waiting for approval' : p?.votingOpen ? 'Voting' : 'Collecting dates';
+        return (
+          <Link key={id} to={`/p/${id}`} className="card party-link">
+            <div className="between">
+              <h2>{s.title}</h2>
+              <span className={`tag ${p?.votingOpen ? 'ok' : 'wait'}`}>{status}</span>
+            </div>
+            {s.description && <p className="help">{s.description}</p>}
+            <div className="small muted">
+              {long(s.windowStart)} – {long(s.windowEnd)} · {s.tripNights} nights · admin {s.adminName}
+              {p ? ` · ${p.members.length} members` : ''}
+              {v.isAdmin && v.pending.length ? ` · ${v.pending.length} asking to join` : ''}
+            </div>
+          </Link>
+        );
+      })}
+      <button className="btn ghost" onClick={trySample} disabled={busy}>{busy ? 'Creating…' : 'Try a sample Party'}</button>
+      <div className="notice">
+        Parties are shared through their invite link, with no sign-in. This browser keeps a private key that proves it’s you, so open your Parties on this device. Deals are sample data for now.
+      </div>
+    </main>
+  );
+}

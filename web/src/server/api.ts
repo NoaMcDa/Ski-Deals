@@ -1,0 +1,378 @@
+/**
+ * The shared Party API. Runs on Cloudflare Pages Functions (functions/api/[[path]].ts) with
+ * D1 storage, and in tests with an in-memory store. It applies every change through the
+ * Party rules in src/lib, so the browser and the server can't disagree.
+ *
+ * Access has no accounts: the Party id in the invite link is a long random secret, and each
+ * member gets a private key when they create or join a Party. The server keeps only a hash
+ * of each key. People who join wait as pending until the admin approves them.
+ */
+import { Party, PartyError, type DateMode, type IsoDate, type PartySettings } from '../lib';
+import { findDeal, toOption } from '../app/deals';
+import { deserialize, sampleParty, serialize, type StoredParty } from '../app/serialize';
+
+export interface PendingMember {
+  id: string;
+  name: string;
+  keyHash: string;
+  requestedAt: string;
+}
+
+export interface Access {
+  /** key hash -> member id, for approved members and the admin */
+  keys: Record<string, string>;
+  pending: PendingMember[];
+}
+
+export interface PartyRow {
+  id: string;
+  version: number;
+  party: StoredParty;
+  access: Access;
+}
+
+export interface PartyStore {
+  get(id: string): Promise<PartyRow | null>;
+  insert(row: PartyRow): Promise<void>;
+  /** Saves only if the stored version still equals expectedVersion; returns false otherwise. */
+  update(row: PartyRow, expectedVersion: number): Promise<boolean>;
+}
+
+export interface Me {
+  memberId: string;
+  name: string;
+  status: 'member' | 'pending';
+}
+
+export interface PartySummary {
+  title: string;
+  description: string;
+  adminName: string;
+  windowStart: IsoDate;
+  windowEnd: IsoDate;
+  tripNights: number;
+  departureAirport: string;
+  destinationCountries: string[];
+}
+
+/** What a browser gets back. Only approved members see the whole Party. */
+export interface PartyView {
+  id: string;
+  version: number;
+  summary: PartySummary;
+  party: StoredParty | null;
+  me: Me | null;
+  isAdmin: boolean;
+  pending: { id: string; name: string; requestedAt: string }[];
+}
+
+export type Action =
+  | { type: 'updateSettings'; settings: PartySettings }
+  | { type: 'setConstraints'; mode: DateMode; dates: IsoDate[]; picks: number[] }
+  | { type: 'addOption'; dealId: string }
+  | { type: 'removeOption'; optionId: string }
+  | { type: 'startVote' }
+  | { type: 'closeVote' }
+  | { type: 'vote'; optionId: string }
+  | { type: 'unvote'; optionId: string }
+  | { type: 'approve'; memberId: string }
+  | { type: 'decline'; memberId: string }
+  | { type: 'removeMember'; memberId: string };
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const MAX_MEMBERS = 50;
+const MAX_PENDING = 50;
+const MAX_NAME = 40;
+const MAX_BODY = 64 * 1024;
+
+// ----- keys and ids -----
+
+function randomToken(bytes: number): string {
+  const b = new Uint8Array(bytes);
+  crypto.getRandomValues(b);
+  let s = '';
+  for (const x of b) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export async function hashKey(key: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+function memberIdFor(name: string): string {
+  const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 16);
+  return `${slug || 'm'}-${randomToken(4)}`;
+}
+
+function cleanName(raw: unknown): string {
+  const name = typeof raw === 'string' ? raw.trim() : '';
+  if (!name) throw new HttpError(400, 'Tell the group your name');
+  if (name.length > MAX_NAME) throw new HttpError(400, `Names can be up to ${MAX_NAME} characters`);
+  return name;
+}
+
+// ----- views -----
+
+function summaryOf(p: StoredParty): PartySummary {
+  const s = p.settings;
+  return {
+    title: s.title,
+    description: s.description,
+    adminName: p.members.find((m) => m.id === p.adminId)?.name ?? '',
+    windowStart: s.windowStart,
+    windowEnd: s.windowEnd,
+    tripNights: s.tripNights,
+    departureAirport: s.departureAirport,
+    destinationCountries: s.destinationCountries,
+  };
+}
+
+async function whoIs(row: PartyRow, key: string | null): Promise<Me | null> {
+  if (!key) return null;
+  const h = await hashKey(key);
+  const memberId = row.access.keys[h];
+  if (memberId) {
+    const m = row.party.members.find((x) => x.id === memberId);
+    return m ? { memberId, name: m.name, status: 'member' } : null;
+  }
+  const p = row.access.pending.find((x) => x.keyHash === h);
+  return p ? { memberId: p.id, name: p.name, status: 'pending' } : null;
+}
+
+export async function viewFor(row: PartyRow, key: string | null): Promise<PartyView> {
+  const me = await whoIs(row, key);
+  const isMember = me?.status === 'member';
+  const isAdmin = isMember && me!.memberId === row.party.adminId;
+  return {
+    id: row.id,
+    version: row.version,
+    summary: summaryOf(row.party),
+    party: isMember ? row.party : null,
+    me,
+    isAdmin,
+    pending: isAdmin ? row.access.pending.map(({ id, name, requestedAt }) => ({ id, name, requestedAt })) : [],
+  };
+}
+
+// ----- operations -----
+
+async function load(store: PartyStore, id: string): Promise<PartyRow> {
+  const row = await store.get(id);
+  if (!row) throw new HttpError(404, 'No such Party. Check the invite link.');
+  return row;
+}
+
+/** Read, change and save, retrying when someone else saved in between. */
+async function change(store: PartyStore, id: string, fn: (row: PartyRow) => Promise<void> | void): Promise<PartyRow> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = await load(store, id);
+    const next: PartyRow = structuredClone(row);
+    await fn(next);
+    next.version = row.version + 1;
+    if (await store.update(next, row.version)) return next;
+  }
+  throw new HttpError(409, 'Others are saving at the same moment. Try again.');
+}
+
+export async function createParty(store: PartyStore, adminName: unknown, settings: PartySettings) {
+  const name = cleanName(adminName);
+  const id = randomToken(16);
+  const adminId = memberIdFor(name);
+  const key = randomToken(32);
+  const p = new Party(adminId, name, settings);
+  const row: PartyRow = {
+    id,
+    version: 1,
+    party: serialize(id, new Date().toISOString(), p),
+    access: { keys: { [await hashKey(key)]: adminId }, pending: [] },
+  };
+  await store.insert(row);
+  return { id, memberId: adminId, key, view: await viewFor(row, key) };
+}
+
+/** A fresh copy of the sample Party, with you as its admin, to try the app. */
+export async function createSample(store: PartyStore) {
+  const id = randomToken(16);
+  const key = randomToken(32);
+  const party = sampleParty(id, new Date().toISOString());
+  const row: PartyRow = { id, version: 1, party, access: { keys: { [await hashKey(key)]: party.adminId }, pending: [] } };
+  await store.insert(row);
+  return { id, memberId: party.adminId, key, view: await viewFor(row, key) };
+}
+
+export async function joinParty(store: PartyStore, id: string, rawName: unknown) {
+  const name = cleanName(rawName);
+  const key = randomToken(32);
+  const keyHash = await hashKey(key);
+  const memberId = memberIdFor(name);
+  const row = await change(store, id, (r) => {
+    if (r.party.locked) throw new HttpError(400, 'This Party is locked');
+    if (r.access.pending.length >= MAX_PENDING) throw new HttpError(400, 'Too many people are waiting for approval');
+    r.access.pending.push({ id: memberId, name, keyHash, requestedAt: new Date().toISOString() });
+  });
+  return { id, memberId, key, view: await viewFor(row, key) };
+}
+
+export async function applyAction(store: PartyStore, id: string, key: string | null, action: Action): Promise<PartyView> {
+  const row = await change(store, id, async (r) => {
+    const me = await whoIs(r, key);
+    if (!me) throw new HttpError(403, 'Open this Party from your own invite link');
+    if (me.status !== 'member') throw new HttpError(403, 'The admin hasn’t approved you yet');
+    const actor = me.memberId;
+    const isAdmin = actor === r.party.adminId;
+    const requireAdmin = () => {
+      if (!isAdmin) throw new HttpError(403, 'Only the admin can do this');
+    };
+    const p = deserialize(r.party);
+
+    switch (action.type) {
+      case 'updateSettings':
+        p.updateSettings(actor, action.settings);
+        break;
+      case 'setConstraints':
+        if (action.mode !== 'whitelist' && action.mode !== 'blacklist') throw new PartyError('Pick how you mark days');
+        p.setDates(actor, action.mode, asStrings(action.dates));
+        p.pickPriceRanges(actor, asNumbers(action.picks));
+        break;
+      case 'addOption': {
+        const deal = findDeal(p, String(action.dealId));
+        if (!deal) throw new PartyError('No such deal');
+        p.addOption(actor, toOption(deal));
+        break;
+      }
+      case 'removeOption':
+        p.removeOption(actor, String(action.optionId));
+        break;
+      case 'startVote':
+        p.startVote(actor);
+        break;
+      case 'closeVote':
+        requireAdmin();
+        p.votingOpen = false;
+        break;
+      case 'vote':
+        p.vote(actor, String(action.optionId), 'yes');
+        break;
+      case 'unvote':
+        p.unvote(actor, String(action.optionId));
+        break;
+      case 'approve': {
+        requireAdmin();
+        const i = r.access.pending.findIndex((x) => x.id === action.memberId);
+        if (i < 0) throw new HttpError(404, 'That request is gone');
+        if (p.members.size >= MAX_MEMBERS) throw new PartyError(`A Party can have up to ${MAX_MEMBERS} members`);
+        const req = r.access.pending[i]!;
+        p.join(req.id, req.name);
+        r.access.keys[req.keyHash] = req.id;
+        r.access.pending.splice(i, 1);
+        break;
+      }
+      case 'decline': {
+        requireAdmin();
+        r.access.pending = r.access.pending.filter((x) => x.id !== action.memberId);
+        break;
+      }
+      case 'removeMember': {
+        requireAdmin();
+        if (action.memberId === r.party.adminId) throw new PartyError('The admin can’t be removed');
+        p.members.delete(action.memberId);
+        for (const [h, mid] of Object.entries(r.access.keys)) if (mid === action.memberId) delete r.access.keys[h];
+        break;
+      }
+      default:
+        throw new HttpError(400, 'Unknown action');
+    }
+    r.party = serialize(r.id, r.party.createdAt, p);
+  });
+  return viewFor(row, key);
+}
+
+function asStrings(x: unknown): string[] {
+  if (!Array.isArray(x)) throw new PartyError('Expected a list of dates');
+  return x.map(String);
+}
+
+function asNumbers(x: unknown): number[] {
+  if (!Array.isArray(x)) throw new PartyError('Expected a list of price ranges');
+  return x.map(Number);
+}
+
+// ----- HTTP -----
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+
+async function readBody(req: Request): Promise<Record<string, unknown>> {
+  const text = await req.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, 'Request too large');
+  if (!text) return {};
+  try {
+    const v = JSON.parse(text);
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+  } catch {
+    // fall through
+  }
+  throw new HttpError(400, 'Send JSON');
+}
+
+/** Routes /api/... requests. The caller passes the storage, so this runs anywhere. */
+export async function handle(req: Request, store: PartyStore): Promise<Response> {
+  const url = new URL(req.url);
+  const parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
+  const key = req.headers.get('x-member-key');
+  try {
+    if (parts[0] !== 'parties') throw new HttpError(404, 'Not found');
+    const [, id, sub] = parts;
+    if (req.method === 'POST' && !id) {
+      const body = await readBody(req);
+      return json(201, await createParty(store, body.adminName, body.settings as PartySettings));
+    }
+    if (req.method === 'POST' && id === 'sample' && !sub) return json(201, await createSample(store));
+    if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new HttpError(404, 'No such Party. Check the invite link.');
+    if (req.method === 'GET' && !sub) return json(200, await viewFor(await load(store, id), key));
+    if (req.method === 'POST' && sub === 'join') {
+      const body = await readBody(req);
+      return json(201, await joinParty(store, id, body.name));
+    }
+    if (req.method === 'POST' && sub === 'actions') {
+      const body = await readBody(req);
+      return json(200, await applyAction(store, id, key, body as unknown as Action));
+    }
+    throw new HttpError(404, 'Not found');
+  } catch (e) {
+    if (e instanceof HttpError) return json(e.status, { error: e.message });
+    if (e instanceof PartyError) return json(400, { error: e.message });
+    if (e instanceof TypeError || e instanceof RangeError) return json(400, { error: 'That request has missing or invalid fields' });
+    console.error(e);
+    return json(500, { error: 'Something went wrong on the server' });
+  }
+}
+
+// ----- an in-memory store, for tests and local experiments -----
+
+export class MemoryStore implements PartyStore {
+  rows = new Map<string, string>();
+  async get(id: string) {
+    const r = this.rows.get(id);
+    return r ? (JSON.parse(r) as PartyRow) : null;
+  }
+  async insert(row: PartyRow) {
+    if (this.rows.has(row.id)) throw new Error('Party id taken');
+    this.rows.set(row.id, JSON.stringify(row));
+  }
+  async update(row: PartyRow, expectedVersion: number) {
+    const cur = await this.get(row.id);
+    if (!cur || cur.version !== expectedVersion) return false;
+    this.rows.set(row.id, JSON.stringify(row));
+    return true;
+  }
+}
