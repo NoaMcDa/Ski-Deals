@@ -4,7 +4,7 @@ import { addDays } from '../lib';
 import { ils, long, span, weekdayMon0 } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
-  airlineOf, bookingList, bookingsText, candidateStarts, groupStays, includedText, inRanges, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
+  airlineOf, bookingList, bookingsText, candidateStarts, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
   type Deal, type DealSort, type DealsView, type PartLabel, type Stay,
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
@@ -247,7 +247,6 @@ export default function Deals() {
     return { compact: on.has('compact'), resorts: on.has('resorts'), buildings: on.has('buildings') };
   }, []);
   const shared = party.sharedPriceRanges();
-  const [budgetOnly, setBudgetOnly] = useState(shared.length > 0);
   const { view, error: dealsError, reload } = useDeals(true);
   const all = view?.deals ?? [];
   const jobs = view?.jobs;
@@ -268,8 +267,7 @@ export default function Deals() {
     const shown = sortDeals(all.filter((d) =>
       (resort === 'all' || d.resort.id === resort) &&
       (start === 'all' || d.start === start) &&
-      (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter)) &&
-      (!budgetOnly || inRanges(d.total, shared))), sort);
+      (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter))), sort);
     const stays = groupStays(shown);
     // One card per stay, or per building with its rooms inside.
     const by = new Map<string, Stay[]>();
@@ -278,9 +276,7 @@ export default function Deals() {
       by.set(k, [...(by.get(k) ?? []), x]);
     }
     return { shown, stays, cards: [...by.entries()] };
-    // `shared` is derived from the Party on every render; the Party itself is the dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, start, filter, sort, budgetOnly, party, resort, layout]);
+  }, [all, start, filter, sort, resort, layout]);
   const span2 = sharedSpan(shared);
   const nCmp = compare.length;
   const withOffers = view?.sources.filter((x) => x.offers > 0).length ?? 0;
@@ -292,7 +288,7 @@ export default function Deals() {
       <div className="stack deals-intro" style={{ gap: 14 }}>
         <div className="stack-4">
           <div className="eyebrow">Deals for {s.title}</div>
-          <h1>{cards.length} {cards.length === 1 ? 'stay' : 'stays'}{budgetOnly ? ' in your budget' : ''}</h1>
+          <h1>{cards.length} {cards.length === 1 ? 'stay' : 'stays'}</h1>
           {view && <p className="help">{shown.length} {shown.length === 1 ? 'deal' : 'deals'} over {starts.length} {starts.length === 1 ? 'start date' : 'start dates'}. Each card is one place to stay; its dates are choices inside the card.</p>}
         </div>
         <div className="wrap" style={{ gap: 6 }}>
@@ -330,12 +326,6 @@ export default function Deals() {
               {SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
           </label>
-          {shared.length > 0 && (
-            <label className="row" style={{ fontSize: 14, gap: 8 }}>
-              <input type="checkbox" checked={budgetOnly} onChange={() => { setBudgetOnly(!budgetOnly); setLimit(PAGE); }} style={{ width: 20, height: 20 }} />
-              Only deals in the shared budget
-            </label>
-          )}
         </div>
         {dealsError && <div className="error" role="alert">{dealsError} <button className="btn ghost" onClick={() => void reload()}>Try again</button></div>}
         {!view && !dealsError && <p className="help" role="status">Loading the deals…</p>}
@@ -370,7 +360,7 @@ export default function Deals() {
         {view && cards.length === 0 && (
           <p className="help">{all.length === 0
             ? (jobs && jobs.pending > 0 ? 'No deals yet. They appear here as each site answers.' : 'No site has a trip on sale for these dates and destinations.')
-            : `Nothing matches. Try another filter${budgetOnly ? ' or show deals outside the budget' : ''}.`}</p>
+            : 'Nothing matches. Try another filter.'}</p>
         )}
       </div>
 
