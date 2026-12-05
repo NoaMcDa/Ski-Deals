@@ -33,7 +33,7 @@ export default function VotePage() {
   const myCount = cards.filter((c) => c.mine).length;
 
   const toggle = (optionId: string, mine: boolean) =>
-    act((p) => (mine ? p.unvote(me.id, optionId) : p.vote(me.id, optionId, 'yes')));
+    act(mine ? { type: 'unvote', optionId } : { type: 'vote', optionId });
 
   return (
     <main className="page">

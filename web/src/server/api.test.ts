@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import { handle, MemoryStore, type PartyView } from './api';
+import { dealsForParty } from '../app/deals';
+import { deserialize } from '../app/serialize';
+
+const settings = {
+  title: 'Ski week',
+  description: '',
+  windowStart: '2027-02-01',
+  windowEnd: '2027-02-28',
+  tripNights: 7,
+  departureAirport: 'tlv',
+  priceRanges: [{ minIls: 4000, maxIls: 6000 }, { minIls: 6000, maxIls: 8000 }],
+  packageSuppliers: ['skideal', 'clubmed', 'snowtrex'],
+  includeSelfAssembled: true,
+  destinationCountries: ['France', 'Italy', 'Austria'],
+  skiInSkiOut: true,
+};
+
+function client(store: MemoryStore) {
+  return async (method: string, path: string, body?: unknown, key?: string) => {
+    const res = await handle(new Request(`http://x/api/${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...(key ? { 'x-member-key': key } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), store);
+    return { status: res.status, body: (await res.json()) as any };
+  };
+}
+
+async function setup() {
+  const store = new MemoryStore();
+  const call = client(store);
+  const created = await call('POST', 'parties', { adminName: 'Michal', settings });
+  return { store, call, id: created.body.id as string, adminKey: created.body.key as string, created };
+}
+
+describe('Party API', () => {
+  it('creates a Party with a secret id and gives the admin a key', async () => {
+    const { created, store } = await setup();
+    expect(created.status).toBe(201);
+    expect(created.body.id).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+    expect(created.body.view.isAdmin).toBe(true);
+    expect(created.body.view.party.settings.departureAirport).toBe('TLV');
+    // Only a hash of the key is stored.
+    expect([...store.rows.values()].join('')).not.toContain(created.body.key);
+  });
+
+  it('shows only the summary to people without an approved key', async () => {
+    const { call, id } = await setup();
+    const v = (await call('GET', `parties/${id}`)).body as PartyView;
+    expect(v.party).toBeNull();
+    expect(v.summary.title).toBe('Ski week');
+    expect(v.summary.adminName).toBe('Michal');
+  });
+
+  it('makes people who join wait until the admin approves them', async () => {
+    const { call, id, adminKey } = await setup();
+    const joined = await call('POST', `parties/${id}/join`, { name: 'Yoav' });
+    const yoavKey = joined.body.key as string;
+    expect(joined.body.view.me.status).toBe('pending');
+    expect(joined.body.view.party).toBeNull();
+
+    const blocked = await call('POST', `parties/${id}/actions`, { type: 'setConstraints', mode: 'blacklist', dates: [], picks: [0] }, yoavKey);
+    expect(blocked.status).toBe(403);
+
+    const adminView = (await call('GET', `parties/${id}`, undefined, adminKey)).body as PartyView;
+    expect(adminView.pending.map((p) => p.name)).toEqual(['Yoav']);
+    // Pending people are invisible to other members.
+    const notAdmin = await call('POST', `parties/${id}/actions`, { type: 'approve', memberId: joined.body.memberId }, yoavKey);
+    expect(notAdmin.status).toBe(403);
+
+    const approved = await call('POST', `parties/${id}/actions`, { type: 'approve', memberId: joined.body.memberId }, adminKey);
+    expect(approved.status).toBe(200);
+    const yoav = (await call('GET', `parties/${id}`, undefined, yoavKey)).body as PartyView;
+    expect(yoav.me?.status).toBe('member');
+    expect(yoav.party).not.toBeNull();
+    expect(yoav.pending).toEqual([]);
+
+    const saved = await call('POST', `parties/${id}/actions`, { type: 'setConstraints', mode: 'blacklist', dates: ['2027-02-01'], picks: [0, 1] }, yoavKey);
+    expect(saved.status).toBe(200);
+    const m = saved.body.party.members.find((x: any) => x.id === joined.body.memberId);
+    expect(m.priceRangePicks).toEqual([0, 1]);
+  });
+
+  it('lets the admin decline a request, which voids that key', async () => {
+    const { call, id, adminKey } = await setup();
+    const joined = await call('POST', `parties/${id}/join`, { name: 'Spammer' });
+    await call('POST', `parties/${id}/actions`, { type: 'decline', memberId: joined.body.memberId }, adminKey);
+    const v = (await call('GET', `parties/${id}`, undefined, joined.body.key)).body as PartyView;
+    expect(v.me).toBeNull();
+  });
+
+  it('runs the Party rules: options come from deals, only the admin adds them, votes need an open vote', async () => {
+    const { call, id, adminKey, store } = await setup();
+    const row = (await store.get(id))!;
+    const deal = dealsForParty(deserialize(row.party))[0]!;
+
+    const early = await call('POST', `parties/${id}/actions`, { type: 'startVote' }, adminKey);
+    expect(early.status).toBe(400);
+    expect(early.body.error).toMatch(/option/);
+
+    const added = await call('POST', `parties/${id}/actions`, { type: 'addOption', dealId: deal.id }, adminKey);
+    expect(added.body.party.options[0].pricePerPersonIls).toBe(deal.total);
+    expect((await call('POST', `parties/${id}/actions`, { type: 'addOption', dealId: 'made-up-20270214' }, adminKey)).status).toBe(400);
+
+    expect((await call('POST', `parties/${id}/actions`, { type: 'vote', optionId: deal.id }, adminKey)).status).toBe(400);
+    await call('POST', `parties/${id}/actions`, { type: 'startVote' }, adminKey);
+    const voted = await call('POST', `parties/${id}/actions`, { type: 'vote', optionId: deal.id }, adminKey);
+    expect(voted.body.party.members[0].votes[deal.id]).toBe('yes');
+  });
+
+  it('rejects bad input and unknown Parties', async () => {
+    const { call, id, adminKey } = await setup();
+    expect((await call('GET', 'parties/nope-nope-nope')).status).toBe(404);
+    expect((await call('POST', `parties/${id}/join`, { name: '' })).status).toBe(400);
+    expect((await call('POST', 'parties', { adminName: 'A', settings: { ...settings, title: '' } })).status).toBe(400);
+    expect((await call('POST', `parties/${id}/actions`, { type: 'nope' }, adminKey)).status).toBe(400);
+    expect((await call('POST', `parties/${id}/actions`, { type: 'startVote' }, 'wrong-key')).status).toBe(403);
+  });
+
+  it('keeps both changes when two members save at once', async () => {
+    const { call, id, adminKey } = await setup();
+    const j = await call('POST', `parties/${id}/join`, { name: 'Shira' });
+    await call('POST', `parties/${id}/actions`, { type: 'approve', memberId: j.body.memberId }, adminKey);
+    await Promise.all([
+      call('POST', `parties/${id}/actions`, { type: 'setConstraints', mode: 'blacklist', dates: [], picks: [0] }, adminKey),
+      call('POST', `parties/${id}/actions`, { type: 'setConstraints', mode: 'blacklist', dates: [], picks: [1] }, j.body.key),
+    ]);
+    const v = (await call('GET', `parties/${id}`, undefined, adminKey)).body as PartyView;
+    expect(v.party!.members.every((m) => m.dateMode === 'blacklist')).toBe(true);
+  });
+
+  it('creates a sample Party to try', async () => {
+    const { call } = await setup();
+    const s = await call('POST', 'parties/sample');
+    expect(s.status).toBe(201);
+    expect(s.body.view.party.options.length).toBe(5);
+    expect(s.body.view.isAdmin).toBe(true);
+  });
+});

@@ -1,10 +1,11 @@
+import { useEffect } from 'react';
 import { Navigate, NavLink, Route, Routes, useParams, Link } from 'react-router-dom';
-import { partyFrom, setViewer, useAppState } from './app/store';
+import { loadParty, useAppState } from './app/store';
 import Home from './pages/Home';
 import PartyForm from './pages/PartyForm';
 import Manage from './pages/Manage';
 import MemberPage from './pages/Member';
-import Join from './pages/Join';
+import Join, { Waiting } from './pages/Join';
 import VotePage from './pages/Vote';
 import Deals from './pages/Deals';
 import Compare from './pages/Compare';
@@ -12,9 +13,8 @@ import Compare from './pages/Compare';
 function TopBar() {
   const { id } = useParams();
   const state = useAppState();
-  const stored = id ? state.parties[id] : undefined;
-  const party = stored ? partyFrom(stored) : null;
-  const viewer = id ? state.viewer[id] : undefined;
+  const view = id ? state.views[id] : undefined;
+  const inside = !!view?.party && view.me?.status === 'member';
   return (
     <header className="topbar">
       <div className="topbar-inner">
@@ -22,7 +22,7 @@ function TopBar() {
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 20l6-11 4 6 3-4 5 9z" /><path d="M8 11l1.5 2 1.5-1.5" /></svg>
           Ski Deals
         </Link>
-        {party && id && (
+        {inside && id && (
           <>
             <nav aria-label="Party">
               <NavLink end to={`/p/${id}`}>Overview</NavLink>
@@ -30,14 +30,7 @@ function TopBar() {
               <NavLink to={`/p/${id}/vote`}>Vote</NavLink>
               <NavLink to={`/p/${id}/deals`}>Deals</NavLink>
             </nav>
-            <label className="viewer">
-              Viewing as
-              <select value={viewer ?? ''} onChange={(e) => setViewer(id, e.target.value)}>
-                {[...party.members.values()].map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}{m.id === party.adminId ? ' (admin)' : ''}</option>
-                ))}
-              </select>
-            </label>
+            <span className="viewer">You: {view!.me!.name}{view!.isAdmin ? ' (admin)' : ''}</span>
           </>
         )}
       </div>
@@ -45,19 +38,48 @@ function TopBar() {
   );
 }
 
+const REFRESH_MS = 30_000;
+
+/** Loads the Party, keeps it fresh, and lets in only approved members. */
 function PartyRoute({ children }: { children: React.ReactNode }) {
-  const { id } = useParams();
+  const { id = '' } = useParams();
   const state = useAppState();
-  if (!id || !state.parties[id]) {
+  const view = state.views[id];
+  const error = state.errors[id];
+
+  useEffect(() => {
+    if (!id) return;
+    void loadParty(id);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void loadParty(id); }, REFRESH_MS);
+    const onFocus = () => void loadParty(id);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [id]);
+
+  if (!view && error) {
     return (
       <main className="page">
-        <h1>Party not found</h1>
-        <p className="help">This Party isn't saved in this browser. Parties live in this browser only for now.</p>
+        <h1>{error.status === 404 ? 'Party not found' : 'Can’t open this Party'}</h1>
+        <p className="help">{error.status === 404 ? 'Check that you have the whole invite link. The admin can send it again.' : error.message}</p>
+        {error.status !== 404 && <button className="btn" onClick={() => void loadParty(id)}>Try again</button>}
         <Link className="btn primary" to="/">Go to your Parties</Link>
       </main>
     );
   }
-  return <>{children}</>;
+  if (!view) {
+    return <main className="page"><p className="help" role="status">Loading the Party…</p></main>;
+  }
+  if (!view.me) return <Join view={view} declined={!!state.keys[id]} />;
+  if (view.me.status === 'pending') return <Waiting view={view} />;
+  return (
+    <>
+      {error && <div className="page" style={{ paddingBottom: 0 }}><div className="notice" role="status">Couldn’t refresh: {error.message}</div></div>}
+      {children}
+    </>
+  );
 }
 
 export default function App() {
@@ -77,7 +99,7 @@ function PartyRoutes() {
       <Route index element={<Manage />} />
       <Route path="edit" element={<PartyForm />} />
       <Route path="me" element={<MemberPage />} />
-      <Route path="join" element={<Join />} />
+      <Route path="join" element={<Navigate to=".." relative="path" replace />} />
       <Route path="vote" element={<VotePage />} />
       <Route path="deals" element={<Deals />} />
       <Route path="compare" element={<Compare />} />

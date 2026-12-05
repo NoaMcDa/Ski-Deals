@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { PartyError, PREFERRED_COUNTRIES, priceRange, rangeLabel, validateSettings, type PartySettings, type PriceRange } from '../lib';
-import { createParty, partyFrom, updateParty, useAppState } from '../app/store';
+import { act, ApiError, createParty, partyOf, useAppState } from '../app/store';
 import { AIRPORTS, COUNTRIES, SUPPLIER_DESCRIPTIONS, suppliersFor } from '../app/supplierInfo';
 import { Check, Cross } from '../app/ResortArt';
 
@@ -28,21 +28,21 @@ export default function PartyForm() {
   const { id } = useParams();
   const state = useAppState();
   const navigate = useNavigate();
-  const stored = id ? state.parties[id] : undefined;
-  const editing = stored ? partyFrom(stored) : null;
-  const viewer = id ? state.viewer[id] : undefined;
+  const view = id ? state.views[id] : undefined;
+  const editing = view ? partyOf(view) : null;
   const [s, setS] = useState<PartySettings>(() =>
     editing ? { ...structuredClone(editing.settings), skiInSkiOut: editing.settings.skiInSkiOut ?? true } : defaults());
   const [adminName, setAdminName] = useState('');
   const [newMin, setNewMin] = useState('');
   const [newMax, setNewMax] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  if (editing && viewer !== editing.adminId) {
+  if (view && !view.isAdmin) {
     return (
       <main className="page">
         <h1>Only the admin can edit this Party</h1>
-        <p className="help">Switch “Viewing as” to {editing.members.get(editing.adminId)?.name} to edit it.</p>
+        <p className="help">Ask {view.summary.adminName} if something needs to change.</p>
         <Link className="btn" to={`/p/${id}`}>Back to the Party</Link>
       </main>
     );
@@ -74,23 +74,26 @@ export default function PartyForm() {
     }
   }
 
-  function save(e: React.FormEvent) {
+  async function save(e: React.FormEvent) {
     e.preventDefault();
+    setBusy(true);
     try {
       if (!editing && !adminName.trim()) throw new PartyError('Add your name so members know who the admin is');
       const clean = validateSettings(s);
       if (editing && id) {
-        updateParty(id, (p) => p.updateSettings(p.adminId, clean));
+        await act(id, { type: 'updateSettings', settings: clean });
         navigate(`/p/${id}`);
       } else {
-        const newId = createParty(adminName, clean);
+        const newId = await createParty(adminName.trim(), clean);
         navigate(`/p/${newId}?created=1`);
       }
     } catch (err) {
-      if (err instanceof PartyError) {
+      if (err instanceof PartyError || err instanceof ApiError) {
         setError(err.message);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else throw err;
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -245,7 +248,7 @@ export default function PartyForm() {
           </div>
         </div>
 
-        <button type="submit" className="btn primary big">{editing ? 'Save changes' : 'Save and get invite link'}</button>
+        <button type="submit" className="btn primary big" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save and get invite link'}</button>
         {editing && <Link className="btn ghost" to={`/p/${id}`}>Cancel</Link>}
       </form>
     </main>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { candidateStarts, dealsForParty, findDeal, isSkiIn, toOption } from './deals';
-import { deserialize, sampleParty, serialize } from './store';
+import { deserialize, sampleParty, serialize } from './serialize';
 
 describe('sample Party', () => {
   const stored = sampleParty();

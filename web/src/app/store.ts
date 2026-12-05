@@ -1,167 +1,63 @@
 /**
- * Browser storage for Parties. There is no server yet: every Party lives in this
- * browser's localStorage, and "Viewing as" lets one person try the app as each member.
+ * The browser side of the shared Party API. Parties live on the server (Cloudflare D1);
+ * this browser keeps only its private member key for each Party it created or joined,
+ * plus the deals it picked to compare.
  */
 import { useSyncExternalStore } from 'react';
-import {
-  Party, PartyError, priceRange,
-  type DateMode, type IsoDate, type PartySettings, type TripOption, type Vote,
-} from '../lib';
-import { dealsForParty, inRanges, toOption } from './deals';
+import type { Party, PartySettings } from '../lib';
+import type { Action, PartyView } from '../server/api';
+import { deserialize } from './serialize';
 
-interface StoredMember {
-  id: string;
-  name: string;
-  dateMode: DateMode | null;
-  markedDates: IsoDate[];
-  priceRangePicks: number[];
-  votes: Record<string, Vote>;
+export interface Access {
+  memberId: string;
+  key: string;
 }
 
-export interface StoredParty {
-  id: string;
-  createdAt: string;
-  adminId: string;
-  settings: PartySettings;
-  members: StoredMember[];
-  options: TripOption[];
-  votingOpen: boolean;
-  locked: boolean;
-}
-
-interface State {
-  version: 1;
-  parties: Record<string, StoredParty>;
-  /** Party id -> member id this browser is acting as. */
-  viewer: Record<string, string>;
+interface Local {
+  version: 2;
+  /** Party id -> this browser's member key for it. */
+  keys: Record<string, Access>;
   /** Party id -> deal ids picked for comparison (at most 3). */
   compare: Record<string, string[]>;
 }
 
-const KEY = 'ski-deals:v1';
-
-export function serialize(id: string, createdAt: string, p: Party): StoredParty {
-  return {
-    id,
-    createdAt,
-    adminId: p.adminId,
-    settings: p.settings,
-    members: [...p.members.values()].map((m) => ({
-      id: m.id,
-      name: m.name,
-      dateMode: m.dateMode,
-      markedDates: [...m.markedDates].sort(),
-      priceRangePicks: [...m.priceRangePicks].sort((a, b) => a - b),
-      votes: Object.fromEntries(m.votes),
-    })),
-    options: [...p.options.values()],
-    votingOpen: p.votingOpen,
-    locked: p.locked,
-  };
+interface State extends Local {
+  views: Record<string, PartyView>;
+  /** Party id -> why it could not be loaded. */
+  errors: Record<string, { status: number; message: string }>;
 }
 
-export function deserialize(s: StoredParty): Party {
-  const admin = s.members.find((m) => m.id === s.adminId);
-  const p = new Party(s.adminId, admin?.name ?? 'Admin', s.settings);
-  p.members.clear();
-  for (const m of s.members) {
-    p.members.set(m.id, {
-      id: m.id,
-      name: m.name,
-      dateMode: m.dateMode,
-      markedDates: new Set(m.markedDates),
-      priceRangePicks: new Set(m.priceRangePicks),
-      votes: new Map(Object.entries(m.votes)),
-    });
+const KEY = 'ski-deals:v2';
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
   }
-  for (const o of s.options) p.options.set(o.id, { ...o });
-  p.votingOpen = s.votingOpen;
-  p.locked = s.locked;
-  return p;
 }
 
-// ----- sample data -----
-
-const span = (a: number, b: number) =>
-  Array.from({ length: b - a + 1 }, (_, i) => `2027-02-${String(a + i).padStart(2, '0')}`);
-
-export const SAMPLE_ID = 'alps';
-
-export function sampleParty(): StoredParty {
-  const p = new Party('michal', 'Michal', {
-    title: 'Ski week in the Alps',
-    description: 'A ski week in February in the Alps: France, Italy or Austria. Shared apartment, mixed levels, flying together from Tel Aviv.',
-    windowStart: '2027-02-01',
-    windowEnd: '2027-02-28',
-    tripNights: 7,
-    departureAirport: 'TLV',
-    priceRanges: [priceRange(4000, 6000), priceRange(6000, 8000), priceRange(8000, 10000), priceRange(10000, 12000)],
-    packageSuppliers: ['skideal', 'pingwin', 'issta', 'clubmed', 'snowtrex', 'sunweb', 'esquiades', 'ucpa'],
-    includeSelfAssembled: true,
-    destinationCountries: ['France', 'Italy', 'Austria'],
-    skiInSkiOut: true,
-  });
-  for (const [id, name] of [['yoav', 'Yoav'], ['shira', 'Shira'], ['omer', 'Omer'], ['gal', 'Gal'], ['dana', 'Dana']] as const) {
-    p.join(id, name);
-  }
-  p.setDates('michal', 'whitelist', span(7, 21));
-  p.setDates('yoav', 'blacklist', [...span(1, 4), ...span(24, 28)]);
-  p.setDates('shira', 'whitelist', span(14, 28));
-  p.setDates('omer', 'blacklist', span(1, 6));
-  p.pickPriceRanges('michal', [1, 2]);
-  p.pickPriceRanges('yoav', [0, 1]);
-  p.pickPriceRanges('shira', [1]);
-  p.pickPriceRanges('omer', [1, 2, 3]);
-
-  // The five cheapest deals in the shared budget become the options to vote on.
-  const shared = p.sharedPriceRanges();
-  const picks = dealsForParty(p).filter((d) => inRanges(d.total, shared));
-  const seen = new Set<string>();
-  for (const d of picks) {
-    if (seen.has(d.resort.id) || seen.size >= 5) continue;
-    seen.add(d.resort.id);
-    p.addOption('michal', toOption(d));
-  }
-  p.startVote('michal');
-  const ids = [...p.options.keys()];
-  const votes: Record<string, number[]> = { michal: [0, 2], yoav: [1, 2], shira: [1, 3], omer: [0, 3, 4] };
-  for (const [m, idx] of Object.entries(votes)) {
-    for (const i of idx) {
-      const oid = ids[i];
-      if (oid) p.vote(m, oid, 'yes');
-    }
-  }
-  return serialize(SAMPLE_ID, '2026-12-01T10:00:00.000Z', p);
-}
-
-function initialState(): State {
-  return { version: 1, parties: { [SAMPLE_ID]: sampleParty() }, viewer: { [SAMPLE_ID]: 'michal' }, compare: {} };
-}
-
-// ----- the store -----
-
-let state: State = load();
-const listeners = new Set<() => void>();
-
-function load(): State {
+function loadLocal(): Local {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const s = JSON.parse(raw) as State;
-      if (s.version === 1) return s;
+      const s = JSON.parse(raw) as Local;
+      if (s.version === 2) return s;
     }
   } catch {
-    // Unreadable storage: start again from the sample data.
+    // Unreadable storage: start empty.
   }
-  return initialState();
+  return { version: 2, keys: {}, compare: {} };
 }
+
+let state: State = { ...loadLocal(), views: {}, errors: {} };
+const listeners = new Set<() => void>();
 
 function commit(next: State) {
   state = next;
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    const { version, keys, compare } = state;
+    localStorage.setItem(KEY, JSON.stringify({ version, keys, compare }));
   } catch {
-    // Storage full or blocked: keep working in memory.
+    // Storage blocked: keys last for this tab only.
   }
   listeners.forEach((l) => l());
 }
@@ -175,52 +71,97 @@ export function useAppState(): State {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-const partyCache = new WeakMap<StoredParty, Party>();
+async function api<T>(path: string, init: { method?: string; body?: unknown; key?: string } = {}): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/${path}`, {
+      method: init.method ?? 'GET',
+      headers: {
+        ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(init.key ? { 'x-member-key': init.key } : {}),
+      },
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'Can’t reach the server. Check your connection and try again.');
+  }
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `The server answered ${res.status}`);
+  return data as T;
+}
 
-/** The Party as a live object. Read-only: change it through updateParty. */
-export function partyFrom(s: StoredParty): Party {
-  let p = partyCache.get(s);
+function setView(view: PartyView) {
+  const errors = { ...state.errors };
+  delete errors[view.id];
+  commit({ ...state, views: { ...state.views, [view.id]: view }, errors });
+}
+
+const partyCache = new WeakMap<object, Party>();
+
+/** The Party in a view as a live object. Read-only: change it through act(). */
+export function partyOf(view: PartyView): Party | null {
+  if (!view.party) return null;
+  let p = partyCache.get(view.party);
   if (!p) {
-    p = deserialize(s);
-    partyCache.set(s, p);
+    p = deserialize(view.party);
+    partyCache.set(view.party, p);
   }
   return p;
 }
 
-/** Apply a change; a PartyError leaves the Party as it was and is rethrown. */
-export function updateParty(id: string, change: (p: Party) => void) {
-  const stored = state.parties[id];
-  if (!stored) throw new PartyError('No such Party');
-  const p = deserialize(stored);
-  change(p);
-  commit({ ...state, parties: { ...state.parties, [id]: serialize(id, stored.createdAt, p) } });
+export async function loadParty(id: string): Promise<void> {
+  try {
+    setView(await api<PartyView>(`parties/${encodeURIComponent(id)}`, { key: state.keys[id]?.key }));
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    commit({ ...state, errors: { ...state.errors, [id]: { status: e.status, message: e.message } } });
+  }
 }
 
-export function newId(name: string): string {
-  const slug = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 20);
-  return `${slug || 'x'}-${Math.random().toString(36).slice(2, 7)}`;
+interface Created {
+  id: string;
+  memberId: string;
+  key: string;
+  view: PartyView;
 }
 
-export function createParty(adminName: string, settings: PartySettings): string {
-  const adminId = newId(adminName);
-  const p = new Party(adminId, adminName.trim(), settings);
-  const id = newId(settings.title);
-  commit({
-    ...state,
-    parties: { ...state.parties, [id]: serialize(id, new Date().toISOString(), p) },
-    viewer: { ...state.viewer, [id]: adminId },
+function remember(c: Created) {
+  commit({ ...state, keys: { ...state.keys, [c.id]: { memberId: c.memberId, key: c.key } } });
+  setView(c.view);
+}
+
+export async function createParty(adminName: string, settings: PartySettings): Promise<string> {
+  const c = await api<Created>('parties', { method: 'POST', body: { adminName, settings } });
+  remember(c);
+  return c.id;
+}
+
+export async function createSample(): Promise<string> {
+  const c = await api<Created>('parties/sample', { method: 'POST' });
+  remember(c);
+  return c.id;
+}
+
+export async function joinParty(id: string, name: string): Promise<void> {
+  remember(await api<Created>(`parties/${encodeURIComponent(id)}/join`, { method: 'POST', body: { name } }));
+}
+
+export async function act(id: string, action: Action): Promise<void> {
+  const view = await api<PartyView>(`parties/${encodeURIComponent(id)}/actions`, {
+    method: 'POST',
+    body: action,
+    key: state.keys[id]?.key,
   });
-  return id;
+  setView(view);
 }
 
-export function deleteParty(id: string) {
-  const parties = { ...state.parties };
-  delete parties[id];
-  commit({ ...state, parties });
-}
-
-export function setViewer(partyId: string, memberId: string) {
-  commit({ ...state, viewer: { ...state.viewer, [partyId]: memberId } });
+/** Drop this browser's key for a Party. Without it, this browser can't open the Party again. */
+export function forgetParty(id: string) {
+  const keys = { ...state.keys };
+  delete keys[id];
+  const views = { ...state.views };
+  delete views[id];
+  commit({ ...state, keys, views });
 }
 
 export function toggleCompare(partyId: string, dealId: string): boolean {
@@ -229,8 +170,4 @@ export function toggleCompare(partyId: string, dealId: string): boolean {
   const next = cur.includes(dealId) ? cur.filter((x) => x !== dealId) : [...cur, dealId];
   commit({ ...state, compare: { ...state.compare, [partyId]: next } });
   return true;
-}
-
-export function resetSampleData() {
-  commit(initialState());
 }

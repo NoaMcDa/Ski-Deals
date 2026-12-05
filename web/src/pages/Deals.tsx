@@ -3,14 +3,14 @@ import { Link } from 'react-router-dom';
 import { addDays } from '../lib';
 import { ils, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
-import { bookingsText, candidateStarts, dealsForParty, inRanges, isSkiIn, liftText, toOption } from '../app/deals';
+import { bookingsText, candidateStarts, dealsForParty, inRanges, isSkiIn, liftText } from '../app/deals';
 import { toggleCompare } from '../app/store';
 import { useParty } from '../app/useParty';
 
 type Filter = 'all' | 'package' | 'self-assembled' | 'ski-in';
 
 export default function Deals() {
-  const { id, party, me, isAdmin, act, error, setError, compare } = useParty();
+  const { id, party, isAdmin, act, busy, error, setError, compare } = useParty();
   const s = party.settings;
   const starts = useMemo(() => candidateStarts(party), [party]);
   const [start, setStart] = useState<string>('all');
@@ -103,7 +103,7 @@ export default function Deals() {
                 {inCompare ? 'In comparison' : 'Add to comparison'}
               </button>
               {isAdmin ? (
-                <button className="btn" onClick={() => act((p) => (inVote ? p.removeOption(me.id, d.id) : p.addOption(me.id, toOption(d))))}>
+                <button className="btn" disabled={busy} onClick={() => act(inVote ? { type: 'removeOption', optionId: d.id } : { type: 'addOption', dealId: d.id })}>
                   {inVote ? 'Remove from vote' : 'Add to vote'}
                 </button>
               ) : <span />}

@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { rangeLabel, type DateMode, type IsoDate, type Party } from '../lib';
+import { useNavigate } from 'react-router-dom';
+import { rangeLabel, type DateMode, type IsoDate } from '../lib';
+import type { PartySummary } from '../server/api';
 import { dayOfMonth, long, monthKey, monthTitle, runsText, short, span, weekdayMon0 } from '../app/format';
 import { useParty } from '../app/useParty';
 import { Check } from '../app/ResortArt';
 
-export function PartyInvite({ party, admin }: { party: Party; admin: string }) {
-  const s = party.settings;
+type InviteInfo = Omit<PartySummary, 'adminName'>;
+
+export function PartyInvite({ info: s, admin }: { info: InviteInfo; admin: string }) {
   const countries = s.destinationCountries.length ? s.destinationCountries.join(', ') : 'Anywhere in Europe';
   return (
     <div className="card dark" style={{ gap: 6 }}>
@@ -40,7 +42,7 @@ export function monthsOf(days: IsoDate[]): { key: string; title: string; cells: 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export default function MemberPage() {
-  const { id, party, me, act, error } = useParty();
+  const { id, party, me, act, busy, error } = useParty();
   const navigate = useNavigate();
   const window = useMemo(() => party.windowDays(), [party]);
   const [mode, setMode] = useState<DateMode>(me.dateMode ?? 'whitelist');
@@ -87,11 +89,8 @@ export default function MemberPage() {
     budgetLabel = contiguous && lo && hi ? rangeLabel({ minIls: lo.minIls, maxIls: hi.maxIls }) : `${pickList.length} ranges`;
   }
 
-  function save() {
-    const ok = act((p) => {
-      p.setDates(me.id, mode, marked);
-      p.pickPriceRanges(me.id, picks);
-    });
+  async function save() {
+    const ok = await act({ type: 'setConstraints', mode, dates: [...marked], picks: [...picks] });
     if (ok) {
       setSaved(true);
       navigate(party.votingOpen ? `/p/${id}/vote` : `/p/${id}`);
@@ -100,8 +99,8 @@ export default function MemberPage() {
 
   return (
     <main className="page">
-      <PartyInvite party={party} admin={admin} />
-      <div className="eyebrow">Filling in as <b>{me.name}</b>. Not you? Switch “Viewing as” at the top, or <Link to={`/p/${id}/join`}>join as someone new</Link>.</div>
+      <PartyInvite info={party.settings} admin={admin} />
+      <div className="eyebrow">Filling in as <b>{me.name}</b>.</div>
 
       <section className="card" aria-labelledby="when">
         <h2 id="when">When can you go?</h2>
@@ -164,7 +163,7 @@ export default function MemberPage() {
 
       {error && <div className="error" role="alert">{error}</div>}
       {saved && <div className="notice">Saved.</div>}
-      <button className="btn primary big" onClick={save}>Save my dates and budget</button>
+      <button className="btn primary big" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save my dates and budget'}</button>
       <p className="small muted">Window: {short(party.settings.windowStart)} to {long(party.settings.windowEnd)}, {party.settings.tripNights}-night trip.</p>
     </main>
   );

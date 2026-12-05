@@ -225,3 +225,7 @@ __marimo__/
 # Node
 node_modules/
 !web/src/lib/
+
+# Cloudflare local state
+.wrangler/
+.dev.vars

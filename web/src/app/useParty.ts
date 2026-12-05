@@ -1,33 +1,39 @@
 import { useParams } from 'react-router-dom';
 import { useState } from 'react';
-import { PartyError, type Party } from '../lib';
-import { partyFrom, updateParty, useAppState } from './store';
+import type { Action } from '../server/api';
+import { act as send, ApiError, partyOf, useAppState } from './store';
 
-/** The Party in the URL, who this browser is acting as, and a safe way to change it. */
+/**
+ * The Party in the URL as this browser's member sees it, and a safe way to change it.
+ * Only used under PartyRoute, which makes sure the member is approved and the Party is loaded.
+ */
 export function useParty() {
   const { id = '' } = useParams();
   const state = useAppState();
-  const stored = state.parties[id]!;
-  const party = partyFrom(stored);
-  const viewerId = state.viewer[id] ?? party.adminId;
-  const me = party.members.get(viewerId) ?? party.members.get(party.adminId)!;
-  const isAdmin = me.id === party.adminId;
+  const view = state.views[id]!;
+  const party = partyOf(view)!;
+  const me = party.members.get(view.me!.memberId)!;
+  const isAdmin = view.isAdmin;
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  /** Run a change; show a PartyError as a message instead of crashing. Returns true on success. */
-  function act(change: (p: Party) => void): boolean {
+  /** Send a change to the server; show a refusal as a message. Resolves true on success. */
+  async function act(action: Action): Promise<boolean> {
+    setBusy(true);
     try {
-      updateParty(id, change);
+      await send(id, action);
       setError(null);
       return true;
     } catch (e) {
-      if (e instanceof PartyError) {
+      if (e instanceof ApiError) {
         setError(e.message);
         return false;
       }
       throw e;
+    } finally {
+      setBusy(false);
     }
   }
 
-  return { id, party, me, isAdmin, act, error, setError, compare: state.compare[id] ?? [] };
+  return { id, view, party, me, isAdmin, act, busy, error, setError, compare: state.compare[id] ?? [] };
 }

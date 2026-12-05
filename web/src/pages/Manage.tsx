@@ -7,7 +7,7 @@ import { useParty } from '../app/useParty';
 import { monthsOf, WEEKDAYS } from './Member';
 
 export default function Manage() {
-  const { id, party, me, isAdmin, act, error } = useParty();
+  const { id, view, party, me, isAdmin, act, busy, error } = useParty();
   const [params] = useSearchParams();
   const [copied, setCopied] = useState(false);
   const s = party.settings;
@@ -47,6 +47,28 @@ export default function Manage() {
         {isAdmin && <Link className="btn ghost" to={`/p/${id}/edit`}>Edit</Link>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
+
+      {isAdmin && view.pending.length > 0 && (
+        <section className="card" aria-labelledby="requests" style={{ gap: 10 }}>
+          <div className="between">
+            <h2 id="requests" style={{ fontSize: 16 }}>Asking to join</h2>
+            <span className="small muted">{view.pending.length}</span>
+          </div>
+          <p className="help">Only approve people you know. Anyone with the invite link can ask to join.</p>
+          {view.pending.map((r) => (
+            <div key={r.id} className="between" style={{ alignItems: 'center' }}>
+              <span className="row" style={{ gap: 10 }}>
+                <span className="avatar">{r.name.slice(0, 1).toUpperCase()}</span>
+                <span style={{ fontWeight: 600 }}>{r.name}</span>
+              </span>
+              <span className="row" style={{ gap: 6 }}>
+                <button className="btn ghost" disabled={busy} onClick={() => act({ type: 'decline', memberId: r.id })}>Decline</button>
+                <button className="btn primary" disabled={busy} onClick={() => act({ type: 'approve', memberId: r.id })}>Approve</button>
+              </span>
+            </div>
+          ))}
+        </section>
+      )}
 
       {!isComplete(me) && (
         <Link className="btn primary big" to={`/p/${id}/me`}>Fill in your dates and budget</Link>
@@ -171,6 +193,12 @@ export default function Manage() {
                 )}
               </span>
               <span className={`tag ${complete ? 'ok' : 'wait'}`}>{complete ? 'Filled in' : 'Pending'}</span>
+              {isAdmin && m.id !== party.adminId && (
+                <button className="btn ghost sm" aria-label={`Remove ${m.name}`} disabled={busy}
+                  onClick={() => { if (confirm(`Remove ${m.name} from the Party? Their dates, budget and votes are deleted.`)) act({ type: 'removeMember', memberId: m.id }); }}>
+                  Remove
+                </button>
+              )}
             </div>
           );
         })}
@@ -180,7 +208,7 @@ export default function Manage() {
             <input className="input sm" readOnly value={inviteUrl} aria-label="Invite link" onFocus={(e) => e.target.select()} />
             <button className="btn" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
-          <p className="small muted">Works in this browser only for now, since Parties aren’t on a server yet.</p>
+          <p className="small muted">Anyone with this link can ask to join. You approve each person before they see the Party.</p>
         </div>
       </section>
 
@@ -197,7 +225,7 @@ export default function Manage() {
               <span className="small muted">{o.title} · {span(o.start, addDays(o.start, o.nights))} · {ils(o.pricePerPersonIls)}</span>
             </span>
             {isAdmin && (
-              <button className="btn ghost" onClick={() => act((p) => p.removeOption(me.id, o.id))}>Remove</button>
+              <button className="btn ghost" disabled={busy} onClick={() => act({ type: 'removeOption', optionId: o.id })}>Remove</button>
             )}
           </div>
         ))}
@@ -208,11 +236,11 @@ export default function Manage() {
         <p className="help">Still waiting for {pending.map((m) => m.name).join(', ')}. Send them the invite link.</p>
       )}
       {isAdmin && !party.votingOpen && (
-        <button className="btn primary big" onClick={() => act((p) => p.startVote(me.id))}>Lock constraints and start the vote</button>
+        <button className="btn primary big" disabled={busy} onClick={() => act({ type: 'startVote' })}>Lock constraints and start the vote</button>
       )}
       {isAdmin && party.votingOpen && (
         <button className="btn dark big" style={{ background: '#fff' }}
-          onClick={() => act((p) => { if (me.id !== p.adminId) return; p.votingOpen = false; })}>Close the vote</button>
+          disabled={busy} onClick={() => act({ type: 'closeVote' })}>Close the vote</button>
       )}
       {!isAdmin && party.votingOpen && <Link className="btn primary big" to={`/p/${id}/vote`}>Vote on where and when</Link>}
       <p className="small muted">Window {long(s.windowStart)} – {long(s.windowEnd)}.</p>
