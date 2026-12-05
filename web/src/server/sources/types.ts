@@ -81,6 +81,12 @@ export interface Source {
    */
   browser?: BrowserSearch;
   /**
+   * For a site that refuses Cloudflare's servers outright but answers an ordinary computer.
+   * The server never calls `search` for such a source. A collector outside Cloudflare
+   * (web/scripts/collect-offsite.ts) runs `search` itself and posts the offers.
+   */
+  offsite?: true;
+  /**
    * Runs one search. Returns [] when the site has nothing for these dates.
    * Throws SourceError when the site refuses, changes shape, or times out.
    */

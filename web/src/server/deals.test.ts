@@ -274,3 +274,29 @@ describe('a browser source', () => {
   });
 });
 
+describe('an off-site source', () => {
+  it('is run by the collector, and only well-formed offers for the asked resort are kept', async () => {
+    const s = setup();
+    const away = fake('away', ['val-thorens'], ['lodging'], 400, 'EUR', { offsite: true });
+    s.deps.sources = [...fakeSources(), away];
+    let v = await refreshDeals(s.party, s.deps);
+    for (let i = 0; i < 20 && v.jobs.pending > 0; i++) v = await refreshDeals(s.party, s.deps);
+    expect(away.calls.length).toBe(0); // the server never runs it
+    expect(v.sources.find((x) => x.id === 'away')).toMatchObject({ done: 0, deferred: 1 });
+
+    const next = await collectNext('away', s.deps);
+    expect(next.job).toMatchObject({ q: { resortId: 'val-thorens' } });
+    expect(next.job!.url).toBeUndefined();
+    const good = { source: 'someone-else', ref: 'a1', resortId: 'val-thorens', start: next.job!.q.start, nights: 7, title: 'Flat for 4', lodging: 'apartment',
+      includes: ['lodging'], pricePerPerson: 400, currency: 'EUR', url: 'https://away.example/a1' };
+    const saved = await collectResult('away', { key: next.job!.key, offers: [
+      good, { ...good, ref: 'a2', resortId: 'tignes' }, { ...good, ref: 'a3', pricePerPerson: -5 }, { ...good, ref: 'a4', url: 'javascript:alert(1)' },
+      { ...good, ref: 'a5', includes: ['everything'] }, 'junk', null] }, s.deps);
+    expect(saved).toMatchObject({ stored: true, offers: 1 });
+
+    v = await dealsView(s.party, s.deps);
+    expect(v.sources.find((x) => x.id === 'away')).toMatchObject({ done: 1, deferred: 0, offers: 1 });
+    expect(v.deals.some((d) => d.offer.source === 'away' && d.offer.title === 'Flat for 4')).toBe(true); // filed under the real source id
+  });
+});
+

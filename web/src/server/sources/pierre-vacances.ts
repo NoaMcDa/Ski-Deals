@@ -115,6 +115,10 @@ function toOffer(it: Item, q: SearchQuery): SourceOffer | null {
 
 const source: Source = {
   id: ID,
+  // Akamai refuses Cloudflare's servers at the connection handshake (even robots.txt is 403 there,
+  // with the same headers that get 200 from Node, curl and Python). So an off-site collector runs it.
+  offsite: true,
+  limits: { minGapMs: 3_000, perDay: 150, freshMs: 12 * 3600_000, cooldownMs: [6 * 3600_000, 24 * 3600_000] },
   name: 'Pierre & Vacances',
   website: 'pierreetvacances.com',
   resorts: Object.keys(DESTINATIONS),

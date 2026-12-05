@@ -120,7 +120,7 @@ function states(jobs: Job[], cached: Map<string, CacheRow>, now: number): Map<st
   for (const j of jobs) {
     const limits = j.source.limits;
     let st = stateOf(cached.get(j.key), now, limits);
-    if (j.source.browser) {
+    if (isRemote(j.source)) {
       // Read by the collector, never by the server: it waits, and never holds up the search.
       if (st !== 'done') st = cached.get(j.key)?.error && st === 'failed' ? 'failed' : 'deferred';
     } else if (limits && st !== 'done') {
@@ -134,11 +134,14 @@ function states(jobs: Job[], cached: Map<string, CacheRow>, now: number): Map<st
   return out;
 }
 
+/** Read by a collector outside Cloudflare, never by the server. */
+const isRemote = (s: Source) => !!(s.browser || s.offsite);
+
 const wantKey = (jobKey: string) => `want:${jobKey}`;
 
 const allKeys = (jobs: Job[], sources: readonly Source[]) =>
   [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)), ...jobs.map((j) => j.key),
-    ...jobs.filter((j) => j.source.browser).map((j) => wantKey(j.key))];
+    ...jobs.filter((j) => isRemote(j.source)).map((j) => wantKey(j.key))];
 
 async function rows(cache: OfferCache, keys: string[]): Promise<Map<string, CacheRow>> {
   return new Map((await cache.getMany(keys)).map((r) => [r.key, r]));
@@ -179,7 +182,7 @@ export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView
     if (row?.error) src.lastError = row.error;
     perSource.set(j.source.id, src);
     // Leave a note for the collector: this search is wanted.
-    if (j.source.browser && st !== 'done' && !cached.has(wantKey(j.key))) {
+    if (isRemote(j.source) && st !== 'done' && !cached.has(wantKey(j.key))) {
       await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now).toISOString(), data: { source: j.source.id, jobKey: j.key, q: j.q }, error: null });
     }
   }
@@ -277,10 +280,11 @@ interface Want {
 export interface CollectJob {
   key: string;
   q: SearchQuery;
-  url: string;
-  rowsScript: string;
-  readyText: readonly string[];
-  blockedText: readonly string[];
+  /** Only for a browser source: the page to open and how to read it. */
+  url?: string;
+  rowsScript?: string;
+  readyText?: readonly string[];
+  blockedText?: readonly string[];
 }
 
 /**
@@ -289,7 +293,7 @@ export interface CollectJob {
  */
 export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ job: CollectJob | null; reason?: string; retryAt?: string }> {
   const source = deps.sources.find((s) => s.id === sourceId);
-  if (!source?.browser) return { job: null, reason: 'not a browser source' };
+  if (!source || !isRemote(source)) return { job: null, reason: 'not a collector source' };
   const now = (deps.now?.() ?? new Date()).getTime();
   const usage = usageOf((await deps.cache.getMany([limitKey(sourceId)]))[0]);
   const limits = source.limits;
@@ -311,17 +315,41 @@ export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ j
     }
     await noteAsk(deps.cache, sourceId, usage, now);
     const b = source.browser;
-    return { job: { key: want.jobKey, q: want.q, url: b.url(want.q), rowsScript: b.rowsScript, readyText: b.readyText, blockedText: b.blockedText } };
+    return { job: { key: want.jobKey, q: want.q, ...(b ? { url: b.url(want.q), rowsScript: b.rowsScript, readyText: b.readyText, blockedText: b.blockedText } : {}) } };
   }
   return { job: null, reason: 'nothing is wanted' };
 }
 
+const PARTS: readonly string[] = ['flight', 'lodging', 'transfer', 'liftPass', 'gear', 'food'];
+const CURRENCIES: readonly string[] = ['EUR', 'ILS', 'GBP', 'USD', 'CHF'];
+const text = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : '');
+
+/** Offers posted by the off-site collector: keep only well-formed ones for the resort that was asked. */
+function cleanOffers(raw: unknown, source: Source, q: SearchQuery): SourceOffer[] {
+  const out: SourceOffer[] = [];
+  for (const x of Array.isArray(raw) ? raw.slice(0, 12) : []) {
+    const o = x as Partial<SourceOffer> | null;
+    if (!o || o.resortId !== q.resortId || typeof o.pricePerPerson !== 'number' || !(o.pricePerPerson > 0) || o.pricePerPerson > 1e6) continue;
+    if (!CURRENCIES.includes(String(o.currency)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(o.start)) || !Number.isInteger(o.nights)) continue;
+    const includes = Array.isArray(o.includes) ? o.includes.filter((p) => PARTS.includes(p)) : [];
+    const url = text(o.url, 600);
+    if (!includes.length || !text(o.ref, 120) || !/^https:\/\//.test(url)) continue;
+    out.push({
+      source: source.id, ref: text(o.ref, 120), resortId: q.resortId, start: o.start!, nights: o.nights!, title: text(o.title, 160) || source.name,
+      includes, pricePerPerson: o.pricePerPerson, currency: o.currency!, url,
+      ...(text(o.lodging, 80) ? { lodging: text(o.lodging, 80) } : {}), ...(typeof o.liftM === 'number' ? { liftM: o.liftM } : {}),
+      ...(text(o.cancelText, 200) ? { cancelText: text(o.cancelText, 200) } : {}), ...(text(o.note, 300) ? { note: text(o.note, 300) } : {}),
+    });
+  }
+  return out;
+}
+
 /** Stores what the collector read for a job it was handed. A robot check pauses the source. */
-export async function collectResult(sourceId: string, body: { key?: unknown; rows?: unknown; blocked?: unknown; error?: unknown }, deps: DealDeps) {
+export async function collectResult(sourceId: string, body: { key?: unknown; rows?: unknown; offers?: unknown; blocked?: unknown; error?: unknown }, deps: DealDeps) {
   const source = deps.sources.find((s) => s.id === sourceId);
   const key = String(body.key ?? '');
   const want = (await deps.cache.getMany([wantKey(key)]))[0]?.data as Want | undefined;
-  if (!source?.browser || !want || want.source !== sourceId) return { stored: false, reason: 'no such job' };
+  if (!source || !isRemote(source) || !want || want.source !== sourceId) return { stored: false, reason: 'no such job' };
   const nowDate = deps.now?.() ?? new Date();
   const now = nowDate.getTime();
   const blocked = body.blocked === true;
@@ -330,7 +358,8 @@ export async function collectResult(sourceId: string, body: { key?: unknown; row
     row = { key, fetchedAt: nowDate.toISOString(), data: null, error: blocked ? `${sourceId}: the site showed a robot check` : `${sourceId}: ${String(body.error).slice(0, 150)}` };
   } else {
     const texts = Array.isArray(body.rows) ? body.rows.filter((x): x is string => typeof x === 'string').slice(0, 400) : [];
-    row = { key, fetchedAt: nowDate.toISOString(), data: source.browser.parse(texts, want.q), error: null };
+    const data = source.browser ? source.browser.parse(texts, want.q) : cleanOffers(body.offers, source, want.q);
+    row = { key, fetchedAt: nowDate.toISOString(), data, error: null };
   }
   await deps.cache.put(row);
   if (!row.error) await deps.cache.remove(wantKey(key));

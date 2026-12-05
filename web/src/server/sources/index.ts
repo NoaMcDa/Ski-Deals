@@ -5,9 +5,8 @@
  * Cloudflare (web/scripts/collect-flights.mjs) opens the ordinary search page in an installed
  * browser, slowly, and posts what it reads. Kiwi.com answers every flight search meanwhile.
  *
- * Not listed: pierre-vacances.ts. It works from Node, but the site's bot protection (Akamai)
- * answers 403 to every request from the Cloudflare Workers runtime, whatever the headers, so
- * it can only be used from a job that runs outside Workers.
+ * pierre-vacances.ts is an off-site source: Akamai refuses Cloudflare's servers at the connection
+ * handshake, so a collector on an ordinary computer (web/scripts/collect-offsite.ts) runs it.
  */
 import alps2alps from './alps2alps';
 import clubmed from './clubmed';
@@ -16,6 +15,7 @@ import issta from './issta';
 import kiwi from './kiwi';
 import liftpass3Vallees from './liftpass-3vallees';
 import liftpassParadiski from './liftpass-paradiski';
+import pierreVacances from './pierre-vacances';
 import skiFrance from './ski-france';
 import skideal from './skideal';
 import skiset from './skiset';
@@ -32,6 +32,7 @@ export const SOURCES: readonly Source[] = [
   ucpa,
   travelski,
   skiFrance,
+  pierreVacances,
   kiwi,
   googleFlights,
   alps2alps,
