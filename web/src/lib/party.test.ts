@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { dateRange } from "./dates";
+import {
+  Party, PartyError, priceRange, validateSettings,
+  type PartySettings, type TripKind, type TripOption,
+} from "./party";
+
+const D = (day: number) => `2027-02-${String(day).padStart(2, "0")}`;
+const days = (from: number, to: number) => dateRange(D(from), D(to));
+
+const RANGES = [priceRange(3000, 4500), priceRange(4500, 6000), priceRange(6000, 8000)];
+
+function settings(over: Partial<PartySettings> = {}): PartySettings {
+  return {
+    title: "Ski vacation",
+    description: "A week in the Alps",
+    windowStart: D(1),
+    windowEnd: D(28),
+    tripNights: 6,
+    departureAirport: "tlv",
+    priceRanges: [...RANGES],
+    packageSuppliers: ["skideal", "clubmed", "snowtrex"],
+    includeSelfAssembled: true,
+    destinationCountries: [],
+    ...over,
+  };
+}
+
+function option(id: string, startDay: number, price: number, kind: TripKind = "package",
+                supplierId = "skideal", country = "France"): TripOption {
+  return {
+    id, title: `Trip ${id}`, resort: "Val Thorens", country, start: D(startDay), nights: 6,
+    pricePerPersonIls: price, kind, supplierId: kind === "package" ? supplierId : undefined,
+  };
+}
+
+let party: Party;
+beforeEach(() => {
+  party = new Party("admin", "Dana", settings());
+  party.join("ben", "Ben");
+  party.join("gal", "Gal");
+});
+
+function fillEveryone() {
+  party.setDates("admin", "blacklist", []);
+  party.setDates("ben", "whitelist", days(1, 14));
+  party.setDates("gal", "blacklist", [D(1), D(2)]);
+  party.pickPriceRanges("admin", [0, 1]);
+  party.pickPriceRanges("ben", [0, 1]);
+  party.pickPriceRanges("gal", [1]);
+}
+
+const ids = (p: Party) => p.shortlist().entries.map((e) => e.option.id);
+
+describe("settings", () => {
+  it("normalises the airport and rejects bad values", () => {
+    expect(validateSettings(settings()).departureAirport).toBe("TLV");
+    expect(() => validateSettings(settings({ departureAirport: "Tel Aviv" }))).toThrow(PartyError);
+    expect(() => validateSettings(settings({ packageSuppliers: ["nope"] }))).toThrow(PartyError);
+    expect(() => validateSettings(settings({ priceRanges: [] }))).toThrow(PartyError);
+    expect(() => validateSettings(settings({ packageSuppliers: [], includeSelfAssembled: false }))).toThrow(PartyError);
+    expect(() => validateSettings(settings({ windowEnd: D(4) }))).toThrow(PartyError);
+    expect(() => priceRange(5000, 4000)).toThrow(PartyError);
+  });
+
+  it("only the admin edits settings, and dropped ranges clear picks", () => {
+    party.pickPriceRanges("ben", [0, 2]);
+    expect(() => party.updateSettings("ben", settings())).toThrow(PartyError);
+    party.updateSettings("admin", settings({ priceRanges: [RANGES[2]!, RANGES[1]!] }));
+    expect([...party.members.get("ben")!.priceRangePicks]).toEqual([0]); // RANGES[2] is now index 0
+  });
+
+  it("options must match suppliers, destinations, length and window", () => {
+    party.addOption("admin", option("a", 3, 4000));
+    expect(() => party.addOption("admin", option("b", 3, 4000, "package", "ucpa"))).toThrow(PartyError);
+    expect(() => party.addOption("admin", option("c", 25, 4000))).toThrow(PartyError);
+    expect(() => party.addOption("ben", option("d", 3, 4000))).toThrow(PartyError);
+    party.addOption("admin", option("e", 3, 4000, "self-assembled", "", "Austria"));
+
+    party.updateSettings("admin", settings({ destinationCountries: ["France", "Italy"] }));
+    expect(() => party.addOption("admin", option("f", 3, 4000, "package", "skideal", "Austria"))).toThrow(PartyError);
+    party.addOption("admin", option("g", 3, 4000, "package", "skideal", "Italy"));
+  });
+});
+
+describe("dates", () => {
+  it("whitelist and blacklist give free days", () => {
+    party.setDates("ben", "whitelist", days(5, 14));
+    party.setDates("gal", "blacklist", days(1, 7));
+    expect([...party.freeDays("ben")]).toEqual(days(5, 14));
+    expect([...party.freeDays("gal")]).toEqual(days(8, 28));
+  });
+
+  it("rejects dates outside the window", () => {
+    expect(() => party.setDates("ben", "whitelist", ["2027-03-05"])).toThrow(PartyError);
+  });
+
+  it("possible start dates need the whole trip free", () => {
+    for (const m of ["admin", "ben", "gal"]) party.pickPriceRanges(m, [0]);
+    party.setDates("admin", "blacklist", []);
+    party.setDates("ben", "whitelist", days(5, 14));
+    party.setDates("gal", "blacklist", days(1, 7));
+    // Common free days are 8..14; a 6-night trip needs 7 days, so only Feb 8 works.
+    expect(party.possibleStartDates()).toEqual([D(8)]);
+  });
+
+  it("pending members are not counted", () => {
+    party.setDates("ben", "whitelist", [D(10)]);
+    party.pickPriceRanges("ben", [1]);
+    expect(new Set(party.pendingMembers())).toEqual(new Set(["admin", "gal"]));
+    expect(party.sharedPriceRanges()).toEqual([RANGES[1]]);
+  });
+});
+
+describe("budget", () => {
+  it("shared ranges are those everyone picked", () => {
+    for (const m of ["admin", "ben", "gal"]) party.setDates(m, "blacklist", []);
+    party.pickPriceRanges("admin", [0, 1]);
+    party.pickPriceRanges("ben", [1, 2]);
+    party.pickPriceRanges("gal", [1]);
+    expect(party.sharedPriceRanges()).toEqual([RANGES[1]]);
+    expect(() => party.pickPriceRanges("gal", [7])).toThrow(PartyError);
+    expect(() => party.pickPriceRanges("gal", [])).toThrow(PartyError);
+  });
+});
+
+describe("votes and shortlist", () => {
+  it("voting needs the admin to open it, and unvote removes a vote", () => {
+    party.addOption("admin", option("a", 3, 5000));
+    expect(() => party.vote("ben", "a", "yes")).toThrow(PartyError);
+    expect(() => party.startVote("ben")).toThrow(PartyError);
+    party.startVote("admin");
+    party.vote("ben", "a", "yes");
+    party.unvote("ben", "a");
+    expect(party.members.get("ben")!.votes.size).toBe(0);
+  });
+
+  it("keeps options that fit everyone, ranked by votes", () => {
+    fillEveryone();
+    party.addOption("admin", option("cheap", 3, 4600));
+    party.addOption("admin", option("liked", 4, 5500, "package", "clubmed"));
+    party.addOption("admin", option("too-late", 10, 5000)); // Ben not free past the 14th
+    party.addOption("admin", option("too-cheap", 3, 3500)); // below Gal's only range
+    party.startVote("admin");
+    for (const m of ["admin", "ben", "gal"]) party.vote(m, "liked", "yes");
+    party.vote("ben", "cheap", "maybe");
+
+    const sl = party.shortlist();
+    expect(sl.fitsEveryone).toBe(true);
+    expect(ids(party)).toEqual(["liked", "cheap"]);
+    expect(sl.entries[0]!.votes.yes).toBe(3);
+  });
+
+  it("a 'no' vote outranks a higher score", () => {
+    fillEveryone();
+    party.addOption("admin", option("a", 3, 5000));
+    party.addOption("admin", option("b", 4, 5000));
+    party.startVote("admin");
+    party.vote("admin", "a", "yes");
+    party.vote("ben", "a", "yes");
+    party.vote("gal", "a", "no");
+    party.vote("admin", "b", "maybe");
+    expect(ids(party)).toEqual(["b", "a"]);
+  });
+
+  it("with no overlap, falls back to options fitting the most members", () => {
+    fillEveryone();
+    party.addOption("admin", option("late", 10, 5000)); // fits admin and gal
+    party.addOption("admin", option("cheap", 3, 3500)); // fits admin and ben
+    party.addOption("admin", option("pricey", 10, 7500)); // fits nobody
+    const sl = party.shortlist();
+    expect(sl.fitsEveryone).toBe(false);
+    expect(new Set(ids(party))).toEqual(new Set(["late", "cheap"]));
+    const late = sl.entries.find((e) => e.option.id === "late")!;
+    expect(late.dateConflicts).toEqual(["ben"]);
+    expect(late.budgetConflicts).toEqual([]);
+  });
+
+  it("removing an option clears its votes, and locking freezes the Party", () => {
+    fillEveryone();
+    party.addOption("admin", option("a", 3, 5000));
+    party.startVote("admin");
+    party.vote("ben", "a", "yes");
+    party.removeOption("admin", "a");
+    expect(party.members.get("ben")!.votes.size).toBe(0);
+    expect(() => party.vote("ben", "a", "yes")).toThrow(PartyError);
+    party.lock("admin");
+    expect(() => party.setDates("ben", "blacklist", [])).toThrow(PartyError);
+    expect(() => party.lock("ben")).toThrow(PartyError);
+  });
+});
