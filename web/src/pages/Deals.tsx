@@ -5,6 +5,7 @@ import { ils, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import { bookingsText, candidateStarts, dealsForParty, inRanges, isSkiIn, liftText } from '../app/deals';
 import { toggleCompare } from '../app/store';
+import { OrderPanel } from '../app/OrderPanel';
 import { useParty } from '../app/useParty';
 
 type Filter = 'all' | 'package' | 'self-assembled' | 'ski-in';
@@ -24,6 +25,8 @@ export default function Deals() {
     (!budgetOnly || inRanges(d.total, shared)));
   const span2 = sharedSpan(shared);
   const nCmp = compare.length;
+  const [ordering, setOrdering] = useState<string | null>(null);
+  const people = party.members.size;
 
   return (
     <main className="page">
@@ -108,6 +111,11 @@ export default function Deals() {
                 </button>
               ) : <span />}
             </div>
+            <button className={`btn ${ordering === d.id ? 'on' : ''}`} aria-expanded={ordering === d.id}
+              onClick={() => setOrdering(ordering === d.id ? null : d.id)}>
+              {d.isPackage ? 'Order this package' : 'Order the parts'}
+            </button>
+            {ordering === d.id && <OrderPanel deal={d} people={people} />}
           </article>
         );
       })}

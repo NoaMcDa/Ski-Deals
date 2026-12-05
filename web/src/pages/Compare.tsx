@@ -3,6 +3,7 @@ import { ils, span, long } from '../app/format';
 import { bookingsText, findDeal, liftText, PARTS, type Deal } from '../app/deals';
 import { toggleCompare } from '../app/store';
 import { useParty } from '../app/useParty';
+import { OrderPanel } from '../app/OrderPanel';
 
 export default function Compare() {
   const { id, party, compare } = useParty();
@@ -96,6 +97,11 @@ export default function Compare() {
               <th scope="row">Snow outlook</th>
               {deals.map((d) => <td key={d.id}>{d.resort.snowDetail}</td>)}
             </tr>
+            <tr className="section"><th scope="row" colSpan={deals.length + 1}>Order</th></tr>
+            <tr>
+              <th scope="row">Where to book</th>
+              {deals.map((d) => <td key={d.id} style={{ verticalAlign: 'top' }}><OrderPanel deal={d} people={party.members.size} /></td>)}
+            </tr>
             <tr>
               <th scope="row" />
               {deals.map((d) => (
@@ -107,7 +113,7 @@ export default function Compare() {
           </tbody>
         </table>
       </div>
-      <p className="small muted">Sample data. Prices in shekels for the same dates, searched {long(new Date().toISOString().slice(0, 10))}. Booking links come with the live search.</p>
+      <p className="small muted">Sample data. Prices in shekels for the same dates, searched {long(new Date().toISOString().slice(0, 10))}. Booking links open the supplier’s site with your dates where it can; check the live price there.</p>
       <Link className="btn" to={`/p/${id}/deals`} style={{ alignSelf: 'flex-start' }}>Back to the deals</Link>
     </main>
   );

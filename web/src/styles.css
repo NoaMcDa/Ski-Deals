@@ -200,3 +200,10 @@ table.compare tr.total { background: var(--panel); }
 
 .party-row { display: flex; gap: 10px; align-items: stretch; }
 .party-row .party-link { flex: 1; }
+
+/* Ordering a deal */
+.order { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--field); }
+.order-step { display: flex; align-items: center; gap: 10px; }
+.order-n { flex: none; width: 24px; height: 24px; border-radius: 50%; background: #E6ECF1; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.order-step .btn { flex: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
