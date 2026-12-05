@@ -12,7 +12,8 @@ describe('sample Party', () => {
 
   it('finds the dates and budget that fit the four who filled in', () => {
     expect(party.possibleStartDates()).toEqual(['2027-02-13']);
-    expect(party.sharedPriceRanges()).toEqual([{ minIls: 6000, maxIls: 8000 }]);
+    // Shira's top range is 6,000 to 8,000; the range below it counts too.
+    expect(party.sharedPriceRanges()).toEqual([{ minIls: 4000, maxIls: 6000 }, { minIls: 6000, maxIls: 8000 }]);
     expect(party.pendingMembers().sort()).toEqual(['dana', 'gal']);
   });
 

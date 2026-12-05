@@ -67,7 +67,8 @@ describe("settings", () => {
     party.pickPriceRanges("ben", [0, 2]);
     expect(() => party.updateSettings("ben", settings())).toThrow(PartyError);
     party.updateSettings("admin", settings({ priceRanges: [RANGES[2]!, RANGES[1]!] }));
-    expect([...party.members.get("ben")!.priceRangePicks]).toEqual([0]); // RANGES[2] is now index 0
+    // Picking the dearest range brought the two below it. RANGES[0] is gone; RANGES[2] is now index 0, RANGES[1] index 1.
+    expect([...party.members.get("ben")!.priceRangePicks].sort()).toEqual([0, 1]);
   });
 
   it("options must match suppliers, destinations, length and window", () => {
@@ -108,17 +109,27 @@ describe("dates", () => {
     party.setDates("ben", "whitelist", [D(10)]);
     party.pickPriceRanges("ben", [1]);
     expect(new Set(party.pendingMembers())).toEqual(new Set(["admin", "gal"]));
-    expect(party.sharedPriceRanges()).toEqual([RANGES[1]]);
+    expect(party.sharedPriceRanges()).toEqual([RANGES[0], RANGES[1]]); // Ben's range and the one below it
   });
 });
 
 describe("budget", () => {
-  it("shared ranges are those everyone picked", () => {
+  it("a picked range brings every lower range with it", () => {
+    party.pickPriceRanges("gal", [1]);
+    expect([...party.members.get("gal")!.priceRangePicks].sort()).toEqual([0, 1]);
+    party.pickPriceRanges("gal", [2]);
+    expect([...party.members.get("gal")!.priceRangePicks].sort()).toEqual([0, 1, 2]);
+    party.pickPriceRanges("gal", [0]);
+    expect([...party.members.get("gal")!.priceRangePicks]).toEqual([0]);
+  });
+
+  it("shared ranges are those everyone would pay", () => {
     for (const m of ["admin", "ben", "gal"]) party.setDates(m, "blacklist", []);
     party.pickPriceRanges("admin", [0, 1]);
     party.pickPriceRanges("ben", [1, 2]);
     party.pickPriceRanges("gal", [1]);
-    expect(party.sharedPriceRanges()).toEqual([RANGES[1]]);
+    // Admin and Gal stop at the middle range; Ben goes one higher. Everyone would pay the lower two.
+    expect(party.sharedPriceRanges()).toEqual([RANGES[0], RANGES[1]]);
     expect(() => party.pickPriceRanges("gal", [7])).toThrow(PartyError);
     expect(() => party.pickPriceRanges("gal", [])).toThrow(PartyError);
   });
@@ -140,7 +151,7 @@ describe("votes and shortlist", () => {
     party.addOption("admin", option("cheap", 3, 4600));
     party.addOption("admin", option("liked", 4, 5500, "package", "clubmed"));
     party.addOption("admin", option("too-late", 10, 5000)); // Ben not free past the 14th
-    party.addOption("admin", option("too-cheap", 3, 3500)); // below Gal's only range
+    party.addOption("admin", option("too-dear", 3, 7000)); // above everyone's top range
     party.startVote("admin");
     for (const m of ["admin", "ben", "gal"]) party.vote(m, "liked", "yes");
     party.vote("ben", "cheap", "maybe");
@@ -166,7 +177,7 @@ describe("votes and shortlist", () => {
   it("with no overlap, falls back to options fitting the most members", () => {
     fillEveryone();
     party.addOption("admin", option("late", 10, 5000)); // fits admin and gal
-    party.addOption("admin", option("cheap", 3, 3500)); // fits admin and ben
+    party.addOption("admin", option("cheap", 1, 3500)); // fits admin and ben; Gal is away on the 1st and 2nd
     party.addOption("admin", option("pricey", 10, 7500)); // fits nobody
     const sl = party.shortlist();
     expect(sl.fitsEveryone).toBe(false);

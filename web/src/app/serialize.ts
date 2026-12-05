@@ -2,7 +2,7 @@
  * Party <-> JSON, shared by the browser and the Cloudflare API. No React or browser APIs here.
  */
 import {
-  Party, priceRange,
+  Party, priceRange, withLowerRanges,
   type DateMode, type IsoDate, type PartySettings, type TripOption, type Vote,
 } from '../lib';
 
@@ -58,7 +58,8 @@ export function deserialize(s: StoredParty): Party {
       name: m.name,
       dateMode: m.dateMode,
       markedDates: new Set(m.markedDates),
-      priceRangePicks: new Set(m.priceRangePicks),
+      // Picks saved before lower ranges were included automatically are completed here.
+      priceRangePicks: withLowerRanges(s.settings.priceRanges, m.priceRangePicks),
       votes: new Map(Object.entries(m.votes)),
     });
   }
