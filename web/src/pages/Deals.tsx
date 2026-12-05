@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { addDays } from '../lib';
 import { ils, long, span, weekdayMon0 } from '../app/format';
@@ -101,6 +101,17 @@ function Bookings({ d, rates }: { d: Deal; rates: Record<string, number> }) {
   );
 }
 
+/** In the compact card, the long parts sit behind one "Details" fold. */
+function Fold({ on, children }: { on: boolean; children: ReactNode }) {
+  if (!on) return <>{children}</>;
+  return (
+    <details className="more">
+      <summary><span>Details</span><span className="more-what">price breakdown, booking links, cancellation</span></summary>
+      <div className="more-body">{children}</div>
+    </details>
+  );
+}
+
 /** Stays shown at first, and added by each "Show more". */
 const PAGE = 24;
 
@@ -108,7 +119,34 @@ const WEEKDAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const datesLabel = (d: Deal) => `${WEEKDAY[weekdayMon0(d.start)]} ${span(d.start, d.end)}`;
 
 /** One stay: its card shows the chosen date's deal, with the other dates as choices. */
-function StayCard({ stay, index, rates }: { stay: Stay; index: number; rates: Record<string, number> }) {
+/** How the list is laid out. Read from the address (?layout=compact,resorts,buildings) while the options are being compared. */
+interface Layout { compact: boolean; resorts: boolean; buildings: boolean }
+
+/** "flight ₪1,020, transfer ₪1,640" for the parts a deal adds on top of its base. */
+const addedText = (d: Deal) => d.parts.filter((p) => !p.included).map((p) => `${p.label.toLowerCase()} ${ils(p.price)}${p.estimate ? ' est.' : ''}`).join(', ');
+
+/** One building from one site: its rooms and boards are choices inside one card. */
+function BuildingCard({ stays, index, rates, compact }: { stays: Stay[]; index: number; rates: Record<string, number>; compact: boolean }) {
+  const [room, setRoom] = useState(0);
+  const stay = stays[Math.min(room, stays.length - 1)]!;
+  const low = (x: Stay) => Math.min(...x.options.map((d) => d.total));
+  const rooms = stays.length > 1 && (
+    <div className="dates">
+      <h3>{stays.length} rooms or boards in this building</h3>
+      <div className="dates-row" role="group" aria-label="Rooms">
+        {stays.map((x, i) => (
+          <button key={x.key} type="button" className={`date-chip ${x === stay ? 'on' : ''}`} aria-pressed={x === stay} onClick={() => setRoom(i)}>
+            <span>{x.best.offer.lodging.replace(`${x.best.offer.title}, `, '') || 'Room'}</span>
+            <b>from {ils(low(x))}</b>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  return <StayCard key={stay.key} stay={stay} index={index} rates={rates} compact={compact} rooms={rooms} />;
+}
+
+function StayCard({ stay, index, rates, compact = false, rooms }: { stay: Stay; index: number; rates: Record<string, number>; compact?: boolean; rooms?: ReactNode }) {
   const { id, party, isAdmin, act, busy, setError, compare } = useParty();
   const [picked, setPicked] = useState<string | null>(null);
   const d = stay.options.find((o) => o.id === picked) ?? stay.best;
@@ -137,6 +175,7 @@ function StayCard({ stay, index, rates }: { stay: Stay; index: number; rates: Re
           <div className="price-sub">per person, all in</div>
         </div>
       </div>
+      {rooms}
       {stay.options.length > 1 && (
         <div className="dates">
           <h3>{stay.options.length} dates for this stay. Tap one to see its price and flights.</h3>
@@ -152,6 +191,13 @@ function StayCard({ stay, index, rates }: { stay: Stay; index: number; rates: Re
         </div>
       )}
       <Slope d={d} />
+      {compact && (
+        <p className="brief">
+          {d.isPackage && <><b>Included:</b> {includedText(d)}. </>}
+          <b>{d.isPackage ? 'Added' : 'Parts'}:</b> {addedText(d)}.
+        </p>
+      )}
+      <Fold on={compact}>
       <div className="parts">
         {d.parts.map((p) => {
           const airline = airlineOf(p);
@@ -171,6 +217,7 @@ function StayCard({ stay, index, rates }: { stay: Stay; index: number; rates: Re
         <span>{d.offer.cancelText}</span>
         {d.offer.note && <span className="muted">{d.offer.note}</span>}
       </div>
+      </Fold>
       <div className="grid2" style={{ gap: 8 }}>
         <button className={`btn ${inCompare ? 'on' : 'ghost'}`} aria-pressed={inCompare}
           onClick={() => { if (!toggleCompare(id, d.id)) setError('You can compare up to 3 deals. Remove one first.'); else setError(null); }}>
@@ -194,6 +241,11 @@ export default function Deals() {
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<DealSort>('recommended');
   const [limit, setLimit] = useState(PAGE);
+  const [resort, setResort] = useState('all');
+  const layout = useMemo<Layout>(() => {
+    const on = new Set((new URLSearchParams(window.location.search).get('layout') ?? '').split(','));
+    return { compact: on.has('compact'), resorts: on.has('resorts'), buildings: on.has('buildings') };
+  }, []);
   const shared = party.sharedPriceRanges();
   const [budgetOnly, setBudgetOnly] = useState(shared.length > 0);
   const { view, error: dealsError, reload } = useDeals(true);
@@ -202,27 +254,45 @@ export default function Deals() {
   const failing = view?.sources.filter((x) => x.failed > 0 && !x.pausedUntil) ?? [];
   const waiting = view?.sources.filter((x) => x.deferred > 0 || x.pausedUntil) ?? [];
   // One card per stay; its dates are choices inside the card.
-  const { shown, stays } = useMemo(() => {
+  const resorts = useMemo(() => {
+    const by = new Map<string, { id: string; name: string; n: number; low: number }>();
+    for (const d of all) {
+      const r = by.get(d.resort.id) ?? { id: d.resort.id, name: d.resort.name, n: 0, low: Infinity };
+      r.n++;
+      r.low = Math.min(r.low, d.total);
+      by.set(r.id, r);
+    }
+    return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [all]);
+  const { shown, stays, cards } = useMemo(() => {
     const shown = sortDeals(all.filter((d) =>
+      (resort === 'all' || d.resort.id === resort) &&
       (start === 'all' || d.start === start) &&
       (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter)) &&
       (!budgetOnly || inRanges(d.total, shared))), sort);
-    return { shown, stays: groupStays(shown) };
+    const stays = groupStays(shown);
+    // One card per stay, or per building with its rooms inside.
+    const by = new Map<string, Stay[]>();
+    for (const x of stays) {
+      const k = layout.buildings ? `${x.best.offer.source}|${x.best.resort.id}|${x.best.offer.title}` : x.key;
+      by.set(k, [...(by.get(k) ?? []), x]);
+    }
+    return { shown, stays, cards: [...by.entries()] };
     // `shared` is derived from the Party on every render; the Party itself is the dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all, start, filter, sort, budgetOnly, party]);
+  }, [all, start, filter, sort, budgetOnly, party, resort, layout]);
   const span2 = sharedSpan(shared);
   const nCmp = compare.length;
   const withOffers = view?.sources.filter((x) => x.offers > 0).length ?? 0;
   const rates = view?.rates.perUnit ?? {};
-  const more = stays.length - limit;
+  const more = cards.length - limit;
 
   return (
     <main className="page deals">
       <div className="stack deals-intro" style={{ gap: 14 }}>
         <div className="stack-4">
           <div className="eyebrow">Deals for {s.title}</div>
-          <h1>{stays.length} {stays.length === 1 ? 'stay' : 'stays'}{budgetOnly ? ' in your budget' : ''}</h1>
+          <h1>{cards.length} {cards.length === 1 ? 'stay' : 'stays'}{budgetOnly ? ' in your budget' : ''}</h1>
           {view && <p className="help">{shown.length} {shown.length === 1 ? 'deal' : 'deals'} over {starts.length} {starts.length === 1 ? 'start date' : 'start dates'}. Each card is one place to stay; its dates are choices inside the card.</p>}
         </div>
         <div className="wrap" style={{ gap: 6 }}>
@@ -244,6 +314,14 @@ export default function Deals() {
               <select value={start} onChange={(e) => { setStart(e.target.value); setLimit(PAGE); }}>
                 <option value="all">Any of {starts.length} start dates</option>
                 {starts.map((d) => <option key={d} value={d}>{WEEKDAY[weekdayMon0(d)]} {span(d, addDays(d, s.tripNights))}</option>)}
+              </select>
+            </label>
+          )}
+          {layout.resorts && resorts.length > 1 && (
+            <label className="sort">Resort
+              <select value={resort} onChange={(e) => { setResort(e.target.value); setLimit(PAGE); }}>
+                <option value="all">Any of {resorts.length} resorts</option>
+                {resorts.map((r) => <option key={r.id} value={r.id}>{r.name}: {r.n} deals from {ils(r.low)}</option>)}
               </select>
             </label>
           )}
@@ -289,7 +367,7 @@ export default function Deals() {
           </details>
         )}
         {error && <div className="error" role="alert">{error}</div>}
-        {view && stays.length === 0 && (
+        {view && cards.length === 0 && (
           <p className="help">{all.length === 0
             ? (jobs && jobs.pending > 0 ? 'No deals yet. They appear here as each site answers.' : 'No site has a trip on sale for these dates and destinations.')
             : `Nothing matches. Try another filter${budgetOnly ? ' or show deals outside the budget' : ''}.`}</p>
@@ -297,7 +375,7 @@ export default function Deals() {
       </div>
 
       <div className="deal-grid">
-        {stays.slice(0, limit).map((stay, i) => <StayCard key={stay.key} stay={stay} index={i % PAGE} rates={rates} />)}
+        {cards.slice(0, limit).map(([k, group], i) => <BuildingCard key={k} stays={group} index={i % PAGE} rates={rates} compact={layout.compact} />)}
       </div>
       {more > 0 && (
         <button type="button" className="btn big" onClick={() => setLimit(limit + PAGE)}>
