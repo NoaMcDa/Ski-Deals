@@ -7,36 +7,12 @@ import { useParty } from '../app/useParty';
 import { monthsOf, WEEKDAYS } from './Member';
 
 /** The member's own dates and budget on the Overview: a summary that opens into the editor in place. */
-function MyConstraints() {
-  const { id, party, me } = useParty();
-  const complete = isComplete(me);
-  const free = party.freeDays(me.id);
-  const ranges = party.settings.priceRanges;
-  const budget = [...me.priceRangePicks].sort((a, b) => a - b).map((i) => ranges[i]).filter((r) => !!r).map((r) => rangeLabel(r!)).join(', ');
-  return (
-    <section className="card focus" aria-labelledby="mine">
-      <div className="between" style={{ alignItems: 'center' }}>
-        <div className="stack-4" style={{ gap: 2 }}>
-          <h2 id="mine">Your dates and budget</h2>
-          {!complete && <span className="help">You have not filled this in yet. Mark when you can go and what you can spend; you can change it later.</span>}
-        </div>
-      </div>
-      {complete && (
-        <div className="grid2" style={{ gap: 8 }}>
-          <div className="tile"><span className="k">You can go</span><span className="v">{free.size ? runsText(free) : 'No free days'}</span></div>
-          <div className="tile"><span className="k">Your budget per person</span><span className="v">{budget}</span></div>
-        </div>
-      )}
-      {!party.locked && (
-        <Link viewTransition className={`btn ${complete ? 'ghost' : 'primary big'}`} to={`/p/${id}/me`}>
-          {complete ? 'Change my dates and budget' : 'Choose my dates and budget'}
-        </Link>
-      )}
-    </section>
-  );
-}
-
-export default function Manage() {
+/**
+ * The Party's two management pages share their data. The Overview shows only the Party's summary
+ * and a button to the member's own dates; everything about the group (requests, members, invite
+ * link, who can go, the options and the vote) is on the Group page.
+ */
+export default function Manage({ group = false }: { group?: boolean }) {
   const { id, view, party, me, isAdmin, act, busy, error } = useParty();
   const [params] = useSearchParams();
   const [copied, setCopied] = useState(false);
@@ -65,20 +41,20 @@ export default function Manage() {
 
   return (
     <main className="page">
-      {params.get('created') && (
-        <div className="notice">Your Party is ready. Send the invite link below to the group, then fill in your own dates and budget.</div>
+      {!group && params.get('created') && (
+        <div className="notice">Your Party is ready. Fill in your own dates and budget, and send the invite link from the Group page.</div>
       )}
       <div className="between" style={{ alignItems: 'flex-start' }}>
         <div className="stack-4">
-          <div className="eyebrow">{isAdmin ? 'Your Party' : `Party by ${adminName}`}</div>
-          <h1 style={{ fontSize: 26 }}>{s.title}</h1>
+          <div className="eyebrow">{group ? s.title : isAdmin ? 'Your Party' : `Party by ${adminName}`}</div>
+          <h1 style={{ fontSize: 26 }}>{group ? 'Group' : s.title}</h1>
           <div className="help" style={{ fontSize: 14 }}>{done.length} of {members.length} members have filled in</div>
         </div>
-        {isAdmin && <Link viewTransition className="btn ghost" to={`/p/${id}/edit`}>Edit</Link>}
+        {!group && isAdmin && <Link viewTransition className="btn ghost" to={`/p/${id}/edit`}>Edit</Link>}
       </div>
       {error && <div className="error" role="alert">{error}</div>}
 
-      {isAdmin && view.pending.length > 0 && (
+      {group && isAdmin && view.pending.length > 0 && (
         <section className="card" aria-labelledby="requests" style={{ gap: 10 }}>
           <div className="between">
             <h2 id="requests" style={{ fontSize: 16 }}>Asking to join</h2>
@@ -100,9 +76,7 @@ export default function Manage() {
         </section>
       )}
 
-      <MyConstraints />
-
-      <div className="card dark" style={{ gap: 14 }}>
+      {!group && <div className="card dark" style={{ gap: 14 }}>
         <div className="grid2" style={{ gap: 12 }}>
           <div className="stack-4">
             <span className="small muted">Dates that fit everyone</span>
@@ -129,8 +103,15 @@ export default function Manage() {
           {s.skiInSkiOut !== false && <span className="pill">Ski-in, ski-out preferred</span>}
           <span className="pill">{party.votingOpen ? 'Vote is open' : 'Collecting dates and budgets'}</span>
         </div>
-      </div>
+      </div>}
 
+      {!group && !party.locked && (
+        <Link viewTransition className={`btn big ${isComplete(me) ? '' : 'primary'}`} to={`/p/${id}/me`}>
+          {isComplete(me) ? 'Change my dates and budget' : 'Choose my dates and budget'}
+        </Link>
+      )}
+
+      {group && <>
       {party.votingOpen && (
         <section className="card">
           <div className="between">
@@ -272,6 +253,7 @@ export default function Manage() {
       )}
       {!isAdmin && party.votingOpen && <Link viewTransition className="btn primary big" to={`/p/${id}/vote`}>Vote on where and when</Link>}
       <p className="small muted">Window {long(s.windowStart)} – {long(s.windowEnd)}.</p>
+      </>}
     </main>
   );
 }

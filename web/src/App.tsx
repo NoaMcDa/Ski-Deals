@@ -30,6 +30,7 @@ function TopBar() {
               <NavLink viewTransition to={`/p/${id}/me`}>My dates<span className="wide"> and budget</span></NavLink>
               <NavLink viewTransition to={`/p/${id}/vote`}>Vote</NavLink>
               <NavLink viewTransition to={`/p/${id}/deals`}>Deals</NavLink>
+              <NavLink viewTransition to={`/p/${id}/group`}>Group{view!.isAdmin && view!.pending.length > 0 && <span className="nav-count" aria-label={`${view!.pending.length} asking to join`}>{view!.pending.length}</span>}</NavLink>
             </nav>
             <span className="viewer">You: {view!.me!.name}{view!.isAdmin ? ' (admin)' : ''}</span>
           </>
@@ -100,6 +101,7 @@ export const routes: RouteObject[] = [
       { path: 'join', element: <Navigate to=".." relative="path" replace /> },
       { path: 'vote', element: <VotePage /> },
       { path: 'deals', element: <Deals /> },
+      { path: 'group', element: <Manage group /> },
       { path: 'compare', element: <Compare /> },
       { path: '*', element: <Navigate to=".." relative="path" replace /> },
     ],
