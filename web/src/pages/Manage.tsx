@@ -4,13 +4,12 @@ import { addDays, isComplete, rangeLabel } from '../lib';
 import { dayOfMonth, ils, ilsK, long, runsText, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import { useParty } from '../app/useParty';
-import { ConstraintsEditor, monthsOf, WEEKDAYS } from './Member';
+import { monthsOf, WEEKDAYS } from './Member';
 
 /** The member's own dates and budget on the Overview: a summary that opens into the editor in place. */
 function MyConstraints() {
-  const { party, me } = useParty();
+  const { id, party, me } = useParty();
   const complete = isComplete(me);
-  const [editing, setEditing] = useState(!complete);
   const free = party.freeDays(me.id);
   const ranges = party.settings.priceRanges;
   const budget = [...me.priceRangePicks].sort((a, b) => a - b).map((i) => ranges[i]).filter((r) => !!r).map((r) => rangeLabel(r!)).join(', ');
@@ -19,17 +18,19 @@ function MyConstraints() {
       <div className="between" style={{ alignItems: 'center' }}>
         <div className="stack-4" style={{ gap: 2 }}>
           <h2 id="mine">Your dates and budget</h2>
-          {!complete && <span className="help">Mark when you can go and what you can spend. You can change it later.</span>}
+          {!complete && <span className="help">You have not filled this in yet. Mark when you can go and what you can spend; you can change it later.</span>}
         </div>
-        {complete && !editing && !party.locked && <button type="button" className="btn sm" onClick={() => setEditing(true)}>Edit</button>}
       </div>
-      {editing ? (
-        <ConstraintsEditor bare onSaved={() => setEditing(false)} {...(complete ? { onCancel: () => setEditing(false) } : {})} />
-      ) : (
+      {complete && (
         <div className="grid2" style={{ gap: 8 }}>
           <div className="tile"><span className="k">You can go</span><span className="v">{free.size ? runsText(free) : 'No free days'}</span></div>
           <div className="tile"><span className="k">Your budget per person</span><span className="v">{budget}</span></div>
         </div>
+      )}
+      {!party.locked && (
+        <Link viewTransition className={`btn ${complete ? 'ghost' : 'primary big'}`} to={`/p/${id}/me`}>
+          {complete ? 'Change my dates and budget' : 'Choose my dates and budget'}
+        </Link>
       )}
     </section>
   );

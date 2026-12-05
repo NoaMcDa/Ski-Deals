@@ -152,6 +152,17 @@ export interface Member {
   votes: Map<string, Vote>;
 }
 
+/**
+ * A member's budget picks with every lower range added: someone who would pay 8,000 to 10,000
+ * would also pay less. A range counts as lower when it ends at or below the dearest picked one.
+ */
+export function withLowerRanges(ranges: readonly PriceRange[], picks: Iterable<number>): Set<number> {
+  const picked = [...picks].filter((i) => ranges[i] !== undefined);
+  if (picked.length === 0) return new Set();
+  const top = Math.max(...picked.map((i) => ranges[i]!.maxIls));
+  return new Set(ranges.map((r, i) => (r.maxIls <= top ? i : -1)).filter((i) => i >= 0));
+}
+
 export const isComplete = (m: Member) => m.dateMode !== null && m.priceRangePicks.size > 0;
 
 export interface ShortlistEntry {
@@ -215,7 +226,7 @@ export class Party {
         const j = old ? next.priceRanges.findIndex((r) => sameRange(r, old)) : -1;
         if (j >= 0) picks.add(j);
       }
-      m.priceRangePicks = picks;
+      m.priceRangePicks = withLowerRanges(next.priceRanges, picks);
     }
   }
 
@@ -308,7 +319,7 @@ export class Party {
     if (picks.size === 0) throw new PartyError("Pick at least one price range");
     const bad = [...picks].filter((i) => !Number.isInteger(i) || i < 0 || i >= this.settings.priceRanges.length);
     if (bad.length) throw new PartyError(`No such price range: ${bad.join(", ")}`);
-    m.priceRangePicks = picks;
+    m.priceRangePicks = withLowerRanges(this.settings.priceRanges, picks);
   }
 
   vote(memberId: string, optionId: string, vote: Vote): void {

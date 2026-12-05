@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { rangeLabel, type DateMode, type IsoDate } from '../lib';
+import { rangeLabel, withLowerRanges, type DateMode, type IsoDate } from '../lib';
 import type { PartySummary } from '../server/api';
 import { dayOfMonth, long, monthKey, monthTitle, runsText, short, span, weekdayMon0 } from '../app/format';
 import { useParty } from '../app/useParty';
@@ -73,11 +73,16 @@ export function ConstraintsEditor({ bare = false, onSaved, onCancel }: { bare?: 
     setMarked(next);
   }
 
+  /**
+   * Tapping a range makes it the most you would pay, with every lower range included.
+   * Tapping the dearest picked range takes it off again, so the next one down becomes the top.
+   */
   function togglePick(i: number) {
+    const top = [...picks].reduce((a, b) => ((ranges[b]?.maxIls ?? 0) > (ranges[a]?.maxIls ?? 0) ? b : a), [...picks][0] ?? -1);
     const next = new Set(picks);
-    if (next.has(i)) next.delete(i);
+    if (i === top) next.delete(i);
     else next.add(i);
-    setPicks(next);
+    setPicks(withLowerRanges(ranges, i === top ? next : [i]));
   }
 
   const pickList = [...picks].sort((a, b) => a - b);
@@ -136,7 +141,7 @@ export function ConstraintsEditor({ bare = false, onSaved, onCancel }: { bare?: 
 
       <section className={part} aria-labelledby="spend">
         <h2 id="spend">What can you spend per person?</h2>
-        <p className="help">{admin} set these ranges for the full trip. Pick every range you would be happy with.</p>
+        <p className="help">{admin} set these ranges for the full trip. Tap the most you would pay. Every lower range is included with it.</p>
         <div className="stack">
           {ranges.map((r, i) => {
             const on = picks.has(i);
