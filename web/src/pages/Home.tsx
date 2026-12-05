@@ -16,6 +16,9 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The sample Party is offered only when the app runs on this computer, never on the public site.
+  const DEV = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+
   async function trySample() {
     setBusy(true);
     try {
@@ -45,7 +48,7 @@ export default function Home() {
       <Link viewTransition className="btn primary big" to="/new">Create a Party</Link>
       <h2>Your Parties</h2>
       {error && <div className="error" role="alert">{error}</div>}
-      {ids.length === 0 && <p className="help">No Parties in this browser yet. Create one, open an invite link someone sent you, or try the sample Party.</p>}
+      {ids.length === 0 && <p className="help">No Parties in this browser yet. Create one, or open an invite link someone sent you.</p>}
       {ids.map((id) => {
         const v = state.views[id];
         const err = state.errors[id];
@@ -75,7 +78,7 @@ export default function Home() {
           </Link>
         );
       })}
-      <button className="btn ghost" onClick={trySample} disabled={busy}>{busy ? 'Creating…' : 'Try a sample Party'}</button>
+      {DEV && <button className="btn ghost" onClick={trySample} disabled={busy}>{busy ? 'Creating…' : 'Try a sample Party (development only)'}</button>}
       <div className="notice">
         Parties are shared through their invite link, with no sign-in. This browser keeps a private key that proves it’s you, so open your Parties on this device. Deals are searched live on the travel sites.
       </div>
