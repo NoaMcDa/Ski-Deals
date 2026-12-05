@@ -1,5 +1,5 @@
 # Cloudflare Pages project for Ski Deals: the built app in dist/, the API in functions/,
-# Parties in a D1 database bound as DB. Replace database_id after `wrangler d1 create ski-deals`.
+# Parties in a D1 database bound as DB (created with `wrangler d1 create ski-deals`).
 name = "ski-deals"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-12-01"
@@ -7,5 +7,5 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "ski-deals"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "18b5d7db-e4d1-48b6-bb99-7c10090742ef"
 migrations_dir = "migrations"
