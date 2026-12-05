@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Party, priceRange } from '../lib';
-import { collectNext, collectResult, dealsView, MemoryCache, refreshDeals, type DealDeps } from './deals';
+import { collectNext, collectResult, dealsView, findDeal, MemoryCache, refreshDeals, type DealDeps } from './deals';
 import { fake, fakeSources } from './fakes';
 
 const RATES = { amount: 1, base: 'EUR', date: '2026-12-04', rates: { ILS: 4, GBP: 0.8, USD: 1, CHF: 1 } };
@@ -71,6 +71,25 @@ describe('live deals', () => {
     // Ski-in, ski-out first, then by price.
     expect(v.deals[0]!.offer.source).toBe('clubmed');
     expect(v.deals.filter((d) => d.badges.includes('Cheapest')).length).toBe(1);
+  });
+
+  it('gives the deals of one start date at a time, which together are all of them', async () => {
+    const { party, deps, run } = setup({ windowEnd: '2027-02-23' });
+    party.setDates('a', 'blacklist', []);
+    const all = await run();
+    expect(all.starts).toEqual(['2027-02-13', '2027-02-14', '2027-02-15', '2027-02-16']);
+    expect(all.deals.length).toBeGreaterThan(0);
+    const parts = await Promise.all(all.starts.map((s) => dealsView(party, deps, s)));
+    expect(parts.flatMap((p) => p.deals.map((d) => d.id)).sort()).toEqual(all.deals.map((d) => d.id).sort());
+    expect(parts[0]!.jobs).toEqual(all.jobs);
+    // Progress only: no deals, the same counts.
+    const light = await dealsView(party, deps, false);
+    expect(light.deals).toEqual([]);
+    expect(light.jobs).toEqual(all.jobs);
+    expect(light.sources.map((x) => x.offers)).toEqual(all.sources.map((x) => x.offers));
+    // A deal is found again by its id without building the whole list.
+    const one = all.deals[all.deals.length - 1]!;
+    expect((await findDeal(party, one.id, deps))?.total).toBe(one.total);
   });
 
   it('reports a site that fails, and waits before trying it again', async () => {

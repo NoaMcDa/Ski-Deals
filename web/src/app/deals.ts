@@ -70,6 +70,10 @@ export interface Deal {
 /** What the server answers for a Party's deals, with how far the search has got. */
 export interface DealsView {
   deals: Deal[];
+  /** The start dates searched. The browser asks for the deals of one start date at a time. */
+  starts: IsoDate[];
+  /** Whether ski-in, ski-out deals come first. */
+  skiFirst: boolean;
   /** Searches (one site, one resort, one week) needed for this Party. */
   /** `deferred` searches wait for a rate-limited site's next turn; they do not hold up the search. */
   jobs: { total: number; done: number; failed: number; pending: number; deferred: number };
@@ -183,6 +187,35 @@ export function bookingList(d: Deal): Booking[] {
 export type DealSort = 'recommended' | 'price' | 'lift';
 
 /** Orders deals for the list. `recommended` keeps the server's order (ski-in, ski-out first when the Party asks for it). */
+function awardBadges(deals: Deal[]) {
+  deals.forEach((d) => (d.badges = []));
+  if (deals.length === 0) return;
+  const by = (xs: Deal[], key: (x: Deal) => number[]): Deal =>
+    xs.reduce((best, x) => {
+      const a = key(x), b = key(best);
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return (a[i] ?? 0) < (b[i] ?? 0) ? x : best;
+      return best;
+    });
+  const cheapest = by(deals, (d) => [d.total]);
+  cheapest.badges.push('Cheapest');
+  const flying = deals.filter((d) => d.isPackage && d.parts[0]?.included && d !== cheapest);
+  if (flying.length) by(flying, (d) => [d.parts.filter((p) => !p.included).length, d.total]).badges.push('Best value');
+  const rest = deals.filter((d) => d.badges.length === 0);
+  if (rest.length) by(rest, (d) => [d.bookings, d.offer.liftM ?? 9999, d.total]).badges.push('Most convenient');
+}
+
+/**
+ * Puts deals in the recommended order (ski-in, ski-out first when the Party prefers it, then by
+ * price) and awards the badges across all of them. Used by the server for one list and by the
+ * browser after it joins the lists of several start dates.
+ */
+export function orderDeals(deals: Deal[], skiFirst: boolean): Deal[] {
+  const rank = (d: Deal) => (skiFirst && isSkiIn(d) ? 0 : 1);
+  deals.sort((a, b) => rank(a) - rank(b) || a.total - b.total || a.start.localeCompare(b.start));
+  awardBadges(deals);
+  return deals;
+}
+
 export function sortDeals(deals: Deal[], sort: DealSort): Deal[] {
   if (sort === 'recommended') return deals;
   // Stays with a distance first, then those the site only describes in words, then the rest.

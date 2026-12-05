@@ -373,7 +373,13 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
     if (sub === 'deals') {
       if (!deals) throw new HttpError(503, 'Deals are not set up on this server');
       const party = await partyForMember(store, id, key);
-      if (req.method === 'GET' && !parts[3]) return json(200, await dealsView(party, deals));
+      // ?start=<date> gives the deals of that start date, ?deals=0 the progress only.
+      if (req.method === 'GET' && !parts[3]) {
+        const q = new URL(req.url).searchParams;
+        const start = q.get('start');
+        if (start && !/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new HttpError(400, 'Not a date');
+        return json(200, await dealsView(party, deals, start ? (start as IsoDate) : q.get('deals') !== '0'));
+      }
       // Runs the next few searches. The browser calls this until nothing is pending.
       // With ?deals=0 it answers with the progress only, which keeps a long search light.
       if (req.method === 'POST' && parts[3] === 'refresh') {

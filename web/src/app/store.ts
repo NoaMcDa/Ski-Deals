@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Party, PartySettings } from '../lib';
 import type { Action, PartyView } from '../server/api';
-import type { DealsView } from './deals';
+import { orderDeals, type Deal, type DealsView } from './deals';
 import { deserialize } from './serialize';
 
 export interface Access {
@@ -191,6 +191,18 @@ const MAX_ROUNDS = 400;
 /** Most rounds only report progress; the deals themselves are fetched every few rounds. */
 const DEALS_EVERY = 6;
 
+/** Asks again when the server was briefly over its limit (503), which a moment later it no longer is. */
+async function patient<T>(ask: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 503 || attempt >= 3) throw e;
+      await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+    }
+  }
+}
+
 /**
  * Loads the Party's deals, then keeps asking the server to run the next few searches until
  * none are pending. Safe to call often: one search loop runs per Party at a time.
@@ -199,23 +211,37 @@ export async function loadDeals(id: string, search = true): Promise<void> {
   const path = `parties/${encodeURIComponent(id)}/deals`;
   const key = state.keys[id]?.key;
   try {
-    let view = await api<DealsView>(path, { key });
-    setDeals(id, view);
+    // The deals come one start date at a time: each request stays small, and the list fills as they arrive.
+    const byStart = new Map<string, Deal[]>();
+    let view = await patient(() => api<DealsView>(`${path}?deals=0`, { key }));
+    const show = (progress: DealsView) => {
+      view = { ...progress, deals: orderDeals([...byStart.values()].flat(), progress.skiFirst) };
+      setDeals(id, view);
+    };
+    const fetchDeals = async () => {
+      for (const start of view.starts) {
+        const part = await patient(() => api<DealsView>(`${path}?start=${start}`, { key }));
+        byStart.set(start, part.deals);
+        show(part);
+      }
+    };
+    const before = state.deals[id];
+    if (before) setDeals(id, { ...view, deals: before.deals });
+    await fetchDeals();
+    if (view.starts.length === 0) show(view);
     if (!search || searching.has(id)) return;
     searching.add(id);
     try {
       let stale = false;
       for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0; round++) {
-        const full = round % DEALS_EVERY === DEALS_EVERY - 1;
-        const next = await api<DealsView>(`${path}/refresh${full ? '' : '?deals=0'}`, { method: 'POST', key });
-        view = full ? next : { ...next, deals: view.deals };
-        stale = !full;
-        setDeals(id, view);
+        show(await patient(() => api<DealsView>(`${path}/refresh?deals=0`, { method: 'POST', key })));
+        stale = true;
+        if (round % DEALS_EVERY === DEALS_EVERY - 1) {
+          await fetchDeals();
+          stale = false;
+        }
       }
-      if (stale) {
-        view = await api<DealsView>(path, { key });
-        setDeals(id, view);
-      }
+      if (stale) await fetchDeals();
     } finally {
       searching.delete(id);
     }

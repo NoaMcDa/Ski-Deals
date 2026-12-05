@@ -151,10 +151,18 @@ async function rows(cache: OfferCache, keys: string[], light = false): Promise<M
   return new Map((await cache.getMany(keys, light)).map((r) => [r.key, r]));
 }
 
-/** Everything a Party's search needs from the cache. With `light`, the searches' answers come without their offers. */
-async function cacheFor(cache: OfferCache, jobs: Job[], sources: readonly Source[], light: boolean): Promise<Map<string, CacheRow>> {
-  const [side, answers] = await Promise.all([rows(cache, sideKeys(jobs, sources)), rows(cache, jobs.map((j) => j.key), light)]);
-  return new Map([...side, ...answers]);
+/** Which deals a view carries: all of them, none (progress only), or those of one start date. */
+export type Which = boolean | IsoDate;
+
+/**
+ * Everything a Party's search needs from the cache. Answers whose deals are not wanted come
+ * without their offers, which is what keeps a request within the server's processor limit.
+ */
+async function cacheFor(cache: OfferCache, jobs: Job[], sources: readonly Source[], want: Which): Promise<Map<string, CacheRow>> {
+  const whole = jobs.filter((j) => want === true || j.q.start === want).map((j) => j.key);
+  const light = jobs.filter((j) => !(want === true || j.q.start === want)).map((j) => j.key);
+  const [side, a, b] = await Promise.all([rows(cache, sideKeys(jobs, sources)), rows(cache, whole), rows(cache, light, true)]);
+  return new Map([...side, ...a, ...b]);
 }
 
 /** Notes left for the collector in one request; the rest are left on later requests. */
@@ -167,12 +175,12 @@ function ratesFrom(row: CacheRow | undefined): RatesInfo {
 
 /**
  * The Party's deals from what is cached now, and how much of the search is still to run.
- * Without `withDeals` only the progress is worked out (`deals` is empty), which is much cheaper.
+ * `want` false gives the progress only (`deals` is empty); a start date gives that date's deals.
  */
-export async function dealsView(party: Party, deps: DealDeps, withDeals = true): Promise<DealsView> {
+export async function dealsView(party: Party, deps: DealDeps, want: Which = true): Promise<DealsView> {
   const now = (deps.now?.() ?? new Date()).getTime();
   const { jobs, starts } = jobsFor(party, deps.sources);
-  const cached = await cacheFor(deps.cache, jobs, deps.sources, !withDeals);
+  const cached = await cacheFor(deps.cache, jobs, deps.sources, want);
   let wants = 0;
   const rates = ratesFrom(cached.get(FX_KEY));
   const state = states(jobs, cached, now);
@@ -192,7 +200,7 @@ export async function dealsView(party: Party, deps: DealDeps, withDeals = true):
     // A stale answer is still shown while its replacement is fetched.
     if (row && !row.error && Array.isArray(row.data)) {
       const offers = row.data as SourceOffer[];
-      batches.push({ q: j.q, offers });
+      if (want === true || j.q.start === want) batches.push({ q: j.q, offers });
       src.offers += offers.length;
       if (!newest || row.fetchedAt > newest) newest = row.fetchedAt;
     } else if (row && !row.error && row.count !== undefined) {
@@ -211,7 +219,9 @@ export async function dealsView(party: Party, deps: DealDeps, withDeals = true):
   const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
     [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
   return {
-    deals: withDeals ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta) : [],
+    deals: want ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta) : [],
+    starts,
+    skiFirst: party.settings.skiInSkiOut !== false,
     jobs: count,
     sources: [...perSource.values()],
     rates: { date: rates.date, perUnit: rates.perUnit, fallback: rates.fallback },
@@ -246,12 +256,12 @@ async function noteOutcome(cache: OfferCache, id: string, limits: SourceLimits, 
  * Runs the next few missing or stale searches for the Party and stores their answers.
  * Without `withDeals` it answers with the progress only; the browser asks for the deals now and then.
  */
-export async function refreshDeals(party: Party, deps: DealDeps, withDeals = true): Promise<DealsView> {
+export async function refreshDeals(party: Party, deps: DealDeps, withDeals: Which = true): Promise<DealsView> {
   const nowDate = deps.now?.() ?? new Date();
   const now = nowDate.getTime();
   const { jobs } = jobsFor(party, deps.sources);
   // Which searches to run depends only on when each was last answered, not on the offers.
-  const cached = await cacheFor(deps.cache, jobs, deps.sources, true);
+  const cached = await cacheFor(deps.cache, jobs, deps.sources, false);
   const state = states(jobs, cached, now);
 
   if (stateOf(cached.get(FX_KEY), now) === 'pending') {
@@ -291,6 +301,18 @@ export async function refreshDeals(party: Party, deps: DealDeps, withDeals = tru
 }
 
 export async function findDeal(party: Party, dealId: string, deps: DealDeps): Promise<Deal | null> {
+  // A deal's id ends with its start date. It was built from the search for that day or a neighbouring one.
+  const m = /~(\d{4})(\d{2})(\d{2})$/.exec(dealId);
+  if (m) {
+    const day = `${m[1]}-${m[2]}-${m[3]}` as IsoDate;
+    const near = candidateStarts(party).filter((s) => Math.abs(Date.parse(s) - Date.parse(day)) <= 86_400_000)
+      .sort((a, b) => Math.abs(Date.parse(a) - Date.parse(day)) - Math.abs(Date.parse(b) - Date.parse(day)));
+    for (const s of near) {
+      const hit = (await dealsView(party, deps, s)).deals.find((d) => d.id === dealId);
+      if (hit) return hit;
+    }
+    return null;
+  }
   return (await dealsView(party, deps)).deals.find((d) => d.id === dealId) ?? null;
 }
 
