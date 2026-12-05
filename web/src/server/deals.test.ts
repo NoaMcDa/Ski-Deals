@@ -50,12 +50,15 @@ describe('live deals', () => {
     expect(club.bookings).toBe(2);
 
     // Sunweb: 500 GBP = 2,500 shekels with the lift pass in; flight 1,200 from the flight site; the rest estimated.
+    // The transfer estimate is the typical vehicle price for Val Thorens, 870 EUR, split by 2, x 4.
     const sun = by('sunweb', 'val-thorens');
     expect(sun.base).toBe(2500);
     expect(sun.parts.map((p) => [p.label, p.included, p.price, p.estimate])).toEqual([
-      ['Flight', false, 1200, false], ['Lodging', true, 0, false], ['Transfer', false, 360, true],
+      ['Flight', false, 1200, false], ['Lodging', true, 0, false], ['Transfer', false, 1740, true],
       ['Lift pass', true, 0, false], ['Gear', false, 670, true], ['Food', false, 980, true]]);
-    expect(sun.total).toBe(2500 + 1200 + 360 + 670 + 980);
+    expect(sun.total).toBe(2500 + 1200 + 1740 + 670 + 980);
+    expect(sun.parts.find((p) => p.label === 'Transfer')!.basis).toBe(
+      'Private transfer both ways, about 200 km each way from Geneva airport. Typical Alps2Alps price for February: €870 for the vehicle, split by 2. Not a live quote.');
 
     // Self-assembled: lodging 1,600, flight 1,200, live lift pass 1,400.
     const self = by('residence', 'val-thorens');

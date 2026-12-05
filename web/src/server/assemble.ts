@@ -32,10 +32,47 @@ const KEY: Record<PartLabel, PartKey> = {
   Flight: 'flight', Lodging: 'lodging', Transfer: 'transfer', 'Lift pass': 'liftPass', Gear: 'gear', Food: 'food',
 };
 
+/**
+ * What a private transfer costs for each resort, both ways, in euros for the whole vehicle: the airport,
+ * the road distance one way (approximate), and the typical price of a vehicle for up to 4 people and
+ * of a larger one for up to 8. The prices are the middle of what Alps2Alps quoted for February 2027
+ * when asked on 5 December 2026; a resort it never answered for (marked `byKm`) is priced at about
+ * 5 euros per kilometre, which is what the others work out to. The larger vehicle had few quotes, so
+ * it is the cheaper quote seen plus 30%.
+ */
+const TRANSFER: Record<string, { airport: string; km: number; upTo4: number; upTo8: number; byKm?: true }> = {
+  'val-thorens': { airport: 'Geneva', km: 200, upTo4: 870, upTo8: 1430 },
+  'les-menuires': { airport: 'Geneva', km: 190, upTo4: 560, upTo8: 1250 },
+  'la-plagne': { airport: 'Geneva', km: 195, upTo4: 720, upTo8: 1200 },
+  tignes: { airport: 'Geneva', km: 220, upTo4: 800, upTo8: 1350 },
+  livigno: { airport: 'Milan Bergamo', km: 190, upTo4: 1440, upTo8: 2200 },
+  cervinia: { airport: 'Turin', km: 120, upTo4: 700, upTo8: 1150 },
+  ischgl: { airport: 'Innsbruck', km: 100, upTo4: 450, upTo8: 900 },
+  soelden: { airport: 'Innsbruck', km: 85, upTo4: 440, upTo8: 640 },
+  'st-anton': { airport: 'Innsbruck', km: 100, upTo4: 450, upTo8: 610 },
+  'val-gardena': { airport: 'Verona', km: 190, upTo4: 950, upTo8: 1240, byKm: true },
+  zermatt: { airport: 'Geneva', km: 235, upTo4: 1180, upTo8: 1530, byKm: true },
+  grandvalira: { airport: 'Barcelona', km: 200, upTo4: 1000, upTo8: 1300, byKm: true },
+};
+
+/** The transfer estimate for one person, in euros, and the words that say what it is based on. */
+export function transferEstimate(resortId: string, group: number): { eur: number; basis: string } | null {
+  const t = TRANSFER[resortId];
+  if (!t) return null;
+  const people = Math.max(1, group);
+  const vehicle = people <= 4 ? t.upTo4 : t.upTo8;
+  return {
+    eur: vehicle / people,
+    basis: `Private transfer both ways, about ${t.km} km each way from ${t.airport} airport. `
+      + (t.byKm ? `About €${vehicle} for the vehicle, worked out from the distance` : `Typical Alps2Alps price for February: €${vehicle} for the vehicle`)
+      + `, split by ${people}. Not a live quote.`,
+  };
+}
+
 /** Rules of thumb in euros per person, used only when no source gave a price for the part. */
 const ESTIMATE_EUR: Record<Exclude<PartKey, 'lodging'>, (nights: number) => number> = {
   flight: () => 330, // return Tel Aviv to the Alps in ski season; Google Flights showed 281 to 353 EUR for February 2027
-  transfer: () => 90, // shared transfer, both ways
+  transfer: () => 250, // only for a resort missing from TRANSFER above
   liftPass: (n) => 62 * Math.max(1, n - 1),
   gear: (n) => 28 * Math.max(1, n - 1),
   food: (n) => 35 * n, // groceries and a few meals out
@@ -56,6 +93,8 @@ interface Priced {
 /** Every deal for the Party's settings from the fetched batches, sorted for the deal finder. */
 export function assembleDeals(
   settings: PartySettings, starts: IsoDate[], batches: Batch[], rates: Rates, meta: Record<string, SourceMeta>,
+  /** How many people share the transfer vehicle. */
+  group = 2,
 ): Deal[] {
   const ils = (o: SourceOffer) => o.pricePerPerson * (rates[o.currency] ?? NaN);
   const eur = rates.EUR;
@@ -130,6 +169,8 @@ export function assembleDeals(
               complete = false;
               return { label, included: false, price: 0, source: '', estimate: true };
             }
+            const transfer = k === 'transfer' ? transferEstimate(resort.id, group) : null;
+            if (transfer) return { label, included: false, price: round10(transfer.eur * eur), source: 'Estimate', estimate: true, basis: transfer.basis };
             return { label, included: false, price: round10(ESTIMATE_EUR[k](settings.tripNights) * eur), source: 'Estimate', estimate: true };
           });
           if (!complete) continue;
