@@ -142,10 +142,8 @@ const isRemote = (s: Source) => !!(s.browser || s.offsite);
 
 const wantKey = (jobKey: string) => `want:${jobKey}`;
 
-/** Rows that are always read whole: the exchange rates, each site's usage, the notes for the collector. */
-const sideKeys = (jobs: Job[], sources: readonly Source[]) =>
-  [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id)),
-    ...jobs.filter((j) => isRemote(j.source)).map((j) => wantKey(j.key))];
+/** Rows that are read on every request: the exchange rates and each rate-limited site's usage. */
+const sideKeys = (sources: readonly Source[]) => [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id))];
 
 async function rows(cache: OfferCache, keys: string[], light = false): Promise<Map<string, CacheRow>> {
   return new Map((await cache.getMany(keys, light)).map((r) => [r.key, r]));
@@ -155,14 +153,113 @@ async function rows(cache: OfferCache, keys: string[], light = false): Promise<M
 export type Which = boolean | IsoDate;
 
 /**
- * Everything a Party's search needs from the cache. Answers whose deals are not wanted come
- * without their offers, which is what keeps a request within the server's processor limit.
+ * The saved summary of one set of searches: when each was answered, whether it failed and how
+ * many offers it gave, in ONE cache row. The database bills every row it reads, and a search has
+ * hundreds of answers, so reading them all on every progress request used up the free plan's
+ * daily allowance. The summary is rebuilt from the answers when asked (`sync`), when it is
+ * missing, and when it is older than SUMMARY_MS; in between it is kept current by the requests
+ * that change the answers.
  */
-async function cacheFor(cache: OfferCache, jobs: Job[], sources: readonly Source[], want: Which): Promise<Map<string, CacheRow>> {
-  const whole = jobs.filter((j) => want === true || j.q.start === want).map((j) => j.key);
-  const light = jobs.filter((j) => !(want === true || j.q.start === want)).map((j) => j.key);
-  const [side, a, b] = await Promise.all([rows(cache, sideKeys(jobs, sources)), rows(cache, whole), rows(cache, light, true)]);
-  return new Map([...side, ...a, ...b]);
+interface Summary {
+  at: number;
+  /** [key, fetchedAt, error, offer count] per answered search. */
+  rows: [string, string, string | null, number][];
+  /** Notes left for the collector (their cache keys). */
+  wants: string[];
+}
+const SUMMARY_MS = 10 * 60_000;
+
+/** One summary per set of searches; Parties that need the same searches share it. */
+function summaryKey(jobs: Job[]): string {
+  let a = 0x811c9dc5;
+  let b = 5381;
+  for (const j of jobs) {
+    for (let i = 0; i <= j.key.length; i++) {
+      const c = i < j.key.length ? j.key.charCodeAt(i) : 10;
+      a = Math.imul(a ^ c, 0x01000193);
+      b = (Math.imul(b, 33) + c) | 0;
+    }
+  }
+  return `summary:${jobs.length}:${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
+}
+
+const lightOf = (r: CacheRow): CacheRow =>
+  ({ key: r.key, fetchedAt: r.fetchedAt, data: null, error: r.error, count: r.count ?? (Array.isArray(r.data) ? r.data.length : 0) });
+
+interface Loaded {
+  /** Each search's answer: with its offers where the deals are wanted, without them elsewhere. */
+  cached: Map<string, CacheRow>;
+  /** Records an answer that was just stored or just found. */
+  note(row: CacheRow): void;
+  /** Records a note left for the collector. */
+  noteWant(key: string): void;
+  /** Stores the summary if anything in it changed. */
+  save(): Promise<void>;
+}
+
+/**
+ * Everything a Party's search needs from the cache. Answers whose deals are wanted are read
+ * whole; the others come from the summary, without their offers.
+ */
+async function load(deps: DealDeps, jobs: Job[], want: Which, now: number, sync = false): Promise<Loaded> {
+  const cache = deps.cache;
+  const key = summaryKey(jobs);
+  const wanted = (j: Job) => want === true || j.q.start === want;
+  const [side, whole] = await Promise.all([rows(cache, [key, ...sideKeys(deps.sources)]), rows(cache, jobs.filter(wanted).map((j) => j.key))]);
+  const saved = side.get(key)?.data as Summary | null | undefined;
+  side.delete(key);
+
+  const light = new Map<string, CacheRow>();
+  let wants: Set<string>;
+  let at = now;
+  let dirty = true;
+  if (!sync && saved && Array.isArray(saved.rows) && Array.isArray(saved.wants) && now >= saved.at && now - saved.at < SUMMARY_MS) {
+    for (const [k, fetchedAt, error, count] of saved.rows) light.set(k, { key: k, fetchedAt, data: null, error, count });
+    wants = new Set(saved.wants);
+    at = saved.at;
+    dirty = false;
+  } else {
+    const [rest, notes] = await Promise.all([
+      rows(cache, jobs.filter((j) => !wanted(j)).map((j) => j.key), true),
+      rows(cache, jobs.filter((j) => isRemote(j.source)).map((j) => wantKey(j.key)), true),
+    ]);
+    for (const r of rest.values()) light.set(r.key, lightOf(r));
+    wants = new Set(notes.keys());
+  }
+  // The answers that were just read whole are the truth for their searches.
+  for (const j of jobs) {
+    if (!wanted(j)) continue;
+    const row = whole.get(j.key);
+    const old = light.get(j.key);
+    if (row && (!old || old.fetchedAt !== row.fetchedAt)) {
+      light.set(j.key, lightOf(row));
+      dirty = true;
+    } else if (!row && old) {
+      light.delete(j.key);
+      dirty = true;
+    }
+  }
+
+  const cached = new Map<string, CacheRow>([...side, ...light, ...whole]);
+  for (const w of wants) cached.set(w, { key: w, fetchedAt: '', data: null, error: null });
+  return {
+    cached,
+    note(row) {
+      light.set(row.key, lightOf(row));
+      dirty = true;
+    },
+    noteWant(k) {
+      wants.add(k);
+      cached.set(k, { key: k, fetchedAt: '', data: null, error: null });
+      dirty = true;
+    },
+    async save() {
+      if (!dirty) return;
+      dirty = false;
+      const data: Summary = { at, rows: [...light.values()].map((r) => [r.key, r.fetchedAt, r.error, r.count ?? 0]), wants: [...wants] };
+      await cache.put({ key, fetchedAt: new Date(now).toISOString(), data, error: null });
+    },
+  };
 }
 
 /** Notes left for the collector in one request; the rest are left on later requests. */
@@ -176,11 +273,13 @@ function ratesFrom(row: CacheRow | undefined): RatesInfo {
 /**
  * The Party's deals from what is cached now, and how much of the search is still to run.
  * `want` false gives the progress only (`deals` is empty); a start date gives that date's deals.
+ * `sync` rebuilds the search's saved summary from the answers; a page asks for it once, when it opens.
  */
-export async function dealsView(party: Party, deps: DealDeps, want: Which = true): Promise<DealsView> {
+export async function dealsView(party: Party, deps: DealDeps, want: Which = true, sync = false): Promise<DealsView> {
   const now = (deps.now?.() ?? new Date()).getTime();
   const { jobs, starts } = jobsFor(party, deps.sources);
-  const cached = await cacheFor(deps.cache, jobs, deps.sources, want);
+  const loaded = await load(deps, jobs, want, now, sync);
+  const cached = loaded.cached;
   let wants = 0;
   const rates = ratesFrom(cached.get(FX_KEY));
   const state = states(jobs, cached, now);
@@ -213,8 +312,10 @@ export async function dealsView(party: Party, deps: DealDeps, want: Which = true
     // Leave a note for the collector: this search is wanted.
     if (isRemote(j.source) && st !== 'done' && !cached.has(wantKey(j.key)) && wants++ < MAX_WANTS) {
       await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now).toISOString(), data: { source: j.source.id, jobKey: j.key, q: j.q }, error: null });
+      loaded.noteWant(wantKey(j.key));
     }
   }
+  await loaded.save();
 
   const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
     [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
@@ -261,7 +362,8 @@ export async function refreshDeals(party: Party, deps: DealDeps, withDeals: Whic
   const now = nowDate.getTime();
   const { jobs } = jobsFor(party, deps.sources);
   // Which searches to run depends only on when each was last answered, not on the offers.
-  const cached = await cacheFor(deps.cache, jobs, deps.sources, false);
+  const loaded = await load(deps, jobs, false, now);
+  const cached = loaded.cached;
   const state = states(jobs, cached, now);
 
   if (stateOf(cached.get(FX_KEY), now) === 'pending') {
@@ -273,14 +375,23 @@ export async function refreshDeals(party: Party, deps: DealDeps, withDeals: Whic
   }
 
   // At most one search per site in a batch, so no site gets parallel requests from us.
-  const picked: Job[] = [];
+  const chosen: Job[] = [];
   const busy = new Set<string>();
   for (const j of jobs) {
-    if (picked.length >= BATCH) break;
+    if (chosen.length >= BATCH) break;
     if (busy.has(j.source.id) || state.get(j.key) !== 'pending') continue;
     busy.add(j.source.id);
-    picked.push(j);
+    chosen.push(j);
   }
+  // Another Party or the collector may have answered one of these since the summary was saved.
+  const latest = await rows(deps.cache, chosen.map((j) => j.key), true);
+  const picked = chosen.filter((j) => {
+    const row = latest.get(j.key);
+    const st = row ? stateOf(row, now, j.source.limits) : 'pending';
+    if (!row || !(st === 'done' || (st === 'failed' && !j.source.limits))) return true;
+    loaded.note(row);
+    return false;
+  });
 
   const stamp = () => (deps.now?.() ?? new Date()).toISOString();
   await Promise.all(picked.map(async (j) => {
@@ -295,8 +406,10 @@ export async function refreshDeals(party: Party, deps: DealDeps, withDeals: Whic
       row = { key: j.key, fetchedAt: stamp(), data: null, error: (e instanceof Error ? e.message : 'failed').slice(0, 200) };
     }
     await deps.cache.put(row);
+    loaded.note(row);
     if (limits) await noteOutcome(deps.cache, j.source.id, limits, usage, !!row.error, now);
   }));
+  await loaded.save();
   return dealsView(party, deps, withDeals);
 }
 

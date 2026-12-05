@@ -322,3 +322,60 @@ describe('an off-site source', () => {
   });
 });
 
+
+describe('the saved summary of a search', () => {
+  /** Counts the cache rows each request asks for: the database bills every row it reads. */
+  function counted(deps: DealDeps) {
+    const cache = deps.cache as MemoryCache;
+    const read = { keys: 0 };
+    const getMany = cache.getMany.bind(cache);
+    cache.getMany = async (keys: string[]) => {
+      read.keys += keys.length;
+      return getMany(keys);
+    };
+    return read;
+  }
+  const summaryRow = (deps: DealDeps) => [...(deps.cache as MemoryCache).rows.values()].find((r) => r.key.startsWith('summary:'))!;
+
+  it('lets a progress round read a few rows instead of every answer', async () => {
+    const { party, deps, run } = setup({ windowEnd: '2027-02-28' });
+    const read = counted(deps);
+    const done = await run();
+    expect(done.jobs.total).toBeGreaterThan(60);
+    read.keys = 0;
+    const v = await refreshDeals(party, deps, false);
+    expect(v.jobs).toEqual(done.jobs);
+    expect(read.keys).toBeLessThan(12);
+    // One start date's deals read that date's answers, not the other dates'.
+    read.keys = 0;
+    await dealsView(party, deps, v.starts[0]!);
+    expect(read.keys).toBeLessThan(done.jobs.total / 2);
+  });
+
+  it('does not search again for what another Party already found', async () => {
+    const { party, deps, run, sources } = setup();
+    await dealsView(party, deps, false, true);
+    const before = JSON.parse(JSON.stringify(summaryRow(deps)));
+    await run();
+    const calls = sources.reduce((n, s) => n + s.calls.length, 0);
+    // The summary as it was before the search: what this Party would hold if another one had done the searching.
+    await deps.cache.put(before);
+    const v = await run();
+    expect(sources.reduce((n, s) => n + s.calls.length, 0)).toBe(calls);
+    expect(v.jobs.pending).toBe(0);
+    expect(v.deals.length).toBeGreaterThan(0);
+  });
+
+  it('is rebuilt from the answers when a page opens, and by itself after ten minutes', async () => {
+    const { party, deps, run, now } = setup();
+    await dealsView(party, deps, false, true);
+    const before = JSON.parse(JSON.stringify(summaryRow(deps)));
+    const done = await run();
+    await deps.cache.put(before);
+    expect((await dealsView(party, deps, false)).jobs.pending).toBeGreaterThan(0); // the stale summary
+    expect((await dealsView(party, deps, false, true)).jobs).toEqual(done.jobs);
+    await deps.cache.put(before);
+    now.t += 11 * 60_000;
+    expect((await dealsView(party, deps, false)).jobs.pending).toBe(0);
+  });
+});
