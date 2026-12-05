@@ -4,11 +4,11 @@ import { addDays } from '../lib';
 import { ils, long, span, weekdayMon0 } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
-  airlineOf, bookingList, bookingsText, candidateStarts, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
+  airlineOf, bookingList, bookingsText, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
   type Deal, type DealSort, type DealsView, type PartLabel, type Stay,
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
-import { toggleCompare } from '../app/store';
+import { toggleCompare, useAppState } from '../app/store';
 import { useDeals, useParty } from '../app/useParty';
 
 type Filter = 'all' | 'package' | 'self-assembled' | 'ski-in';
@@ -67,6 +67,11 @@ function Calc({ d, rates }: { d: Deal; rates: Record<string, number> }) {
           <span className="calc-sum">+{ils(extras.reduce((n, p) => n + p.price, 0))}</span>
         </div>
       )}
+      {extras.filter((p) => p.basis).map((p) => (
+        <div key={p.label} className="calc-row">
+          <span className="calc-what"><b>{p.label} estimate</b><span>{p.basis}</span></span>
+        </div>
+      ))}
       <div className="calc-row total">
         <span className="calc-what"><b>Total per person</b></span>
         <span className="calc-sum">{ils(d.total)}</span>
@@ -112,6 +117,41 @@ function Fold({ on, children }: { on: boolean; children: ReactNode }) {
   );
 }
 
+/**
+ * Shown when no start date fits every member who filled in: says so, shows the dates the most
+ * members can make and who would miss each, and lets the admin search only those dates.
+ */
+function NoCommonDate() {
+  const { party, isAdmin, act, busy } = useParty();
+  const s = party.settings;
+  const best = party.bestStartDates();
+  if (best.length === 0) return null;
+  const on = s.mostPeopleDates === true;
+  const total = best[0]!.free.length + best[0]!.busy.length;
+  const name = (id: string) => party.members.get(id)?.name ?? id;
+  return (
+    <div className="notice nodate" role="status">
+      <b>No start date fits everyone.</b>
+      <span>
+        {on
+          ? `Deals are shown only for the ${best.length === 1 ? 'date' : `${best.length} dates`} the most people can make: ${best[0]!.free.length} of ${total}.`
+          : `Deals are shown for every start date in the window. The most people any date fits is ${best[0]!.free.length} of ${total}.`}
+      </span>
+      <ul>
+        {best.slice(0, 6).map((o) => (
+          <li key={o.start}>{WEEKDAY[weekdayMon0(o.start)]} {span(o.start, addDays(o.start, s.tripNights))}: without {o.busy.map(name).join(', ')}</li>
+        ))}
+        {best.length > 6 && <li>and {best.length - 6} more dates</li>}
+      </ul>
+      {isAdmin ? (
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => act({ type: 'updateSettings', settings: { ...s, mostPeopleDates: !on } })}>
+          {on ? 'Show every date in the window again' : 'Show only the dates the most people can make'}
+        </button>
+      ) : <span className="small">The admin chooses which dates are searched.</span>}
+    </div>
+  );
+}
+
 /** Stays shown at first, and added by each "Show more". */
 const PAGE = 24;
 
@@ -146,8 +186,21 @@ function BuildingCard({ stays, index, rates, compact }: { stays: Stay[]; index: 
   return <StayCard key={stay.key} stay={stay} index={index} rates={rates} compact={compact} rooms={rooms} />;
 }
 
+/** Hands a text file to the browser to save. */
+function saveText(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function StayCard({ stay, index, rates, compact = false, rooms }: { stay: Stay; index: number; rates: Record<string, number>; compact?: boolean; rooms?: ReactNode }) {
   const { id, party, isAdmin, act, busy, setError, compare } = useParty();
+  const view = useAppState().deals[id];
   const [picked, setPicked] = useState<string | null>(null);
   const d = stay.options.find((o) => o.id === picked) ?? stay.best;
   const lowest = Math.min(...stay.options.map((o) => o.total));
@@ -218,6 +271,9 @@ function StayCard({ stay, index, rates, compact = false, rooms }: { stay: Stay; 
         {d.offer.note && <span className="muted">{d.offer.note}</span>}
       </div>
       </Fold>
+      <button type="button" className="export" onClick={() => view && saveText(dealFileName(d), dealMarkdown(d, view))} disabled={!view}>
+        <Icon name="out" size={13} />Export as a file (.md)
+      </button>
       <div className="grid2" style={{ gap: 8 }}>
         <button className={`btn ${inCompare ? 'on' : 'ghost'}`} aria-pressed={inCompare}
           onClick={() => { if (!toggleCompare(id, d.id)) setError('You can compare up to 3 deals. Remove one first.'); else setError(null); }}>
@@ -356,6 +412,7 @@ export default function Deals() {
             </ul>
           </details>
         )}
+        <NoCommonDate />
         {error && <div className="error" role="alert">{error}</div>}
         {view && cards.length === 0 && (
           <p className="help">{all.length === 0
@@ -375,7 +432,7 @@ export default function Deals() {
 
       <p className="small muted">
         Every price is the full trip per person, for {view?.people ?? 2} sharing: flight, lodging, transfer, lift pass, gear and food.
-        The transfer is a private vehicle shared by the group of {view?.group ?? 2}.
+        The transfer is a private vehicle shared by the group of {view?.group ?? 2}; where the transfer site gave no price, the estimate is a typical price for that resort's route, explained in the card's price breakdown.
         Prices come live from each site and are converted to shekels{view ? ` at the rates of ${long(view.rates.date)}` : ''}. Anything a package leaves out is added from another site; “est.” marks a rule-of-thumb figure where no site gave a price.
         Every start day the group can do is searched, up to {MAX_STARTS} of them, and every offer a site returns for a resort and date is listed (each site returns its 12 cheapest).
       </p>

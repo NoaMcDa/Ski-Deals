@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Party } from '../lib';
-import { airlineOf, bookingList, candidateStarts, groupStays, includedText, liftText, MAX_STARTS, money, quoteText, sortDeals, walkMinutes, type Deal, type Part } from './deals';
+import { airlineOf, bookingList, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, liftText, MAX_STARTS, money, quoteText, sortDeals, walkMinutes, type Deal, type Part } from './deals';
 
 const part = (label: Part['label'], over: Partial<Part> = {}): Part =>
   ({ label, included: false, price: 0, source: '', estimate: false, ...over });
@@ -83,6 +83,29 @@ describe('deal details', () => {
     expect(ids('lift')).toEqual(['c', 'b', 'e', 'a']);
   });
 
+  it('exports a deal as a Markdown file with its price table, booking links and small print', () => {
+    const d = deal({
+      liftM: 0,
+      parts: deal().parts.map((p) => (p.label === 'Transfer' ? { ...p, basis: 'Private transfer both ways, about 190 km each way from Geneva airport.' } : p)),
+    });
+    d.resort = { ...d.resort, id: 'les-menuires' } as Deal['resort'];
+    d.offer.quote = { currency: 'GBP', perPerson: 640, total: 1280, sharedBy: 2 };
+    d.base = 3200;
+    expect(dealFileName(d)).toBe('ski-deal-les-menuires-travelski-2027-02-13.md');
+    const md = dealMarkdown(d, { rates: { date: '2026-12-04', perUnit: { GBP: 5, EUR: 4 } }, people: 2, group: 2 });
+    expect(md.split('\n').slice(0, 3)).toEqual([
+      '# Résidence Le Hameau, Les Menuires', '',
+      '**₪5,240 per person, all in** · 2027-02-13 to 2027-02-20 (7 nights) · Package from Travelski']);
+    expect(md).toContain('- **Slopes:** On the slopes: ski-in, ski-out');
+    expect(md).toContain('| Package (lodging, lift pass, gear) | ₪3,200 | Travelski | £1,280 for 2 people ÷ 2 = £640 each, at £1 = ₪5.00 |');
+    expect(md).toContain('| Flight | ₪1,020 | Kiwi.com | LOT / Wizz Air, 1 stop out, direct back |');
+    expect(md).toContain('| Transfer | ₪320 est. | Estimate | Private transfer both ways, about 190 km each way from Geneva airport. |');
+    expect(md).toContain('| **Total** | **₪5,240** | | |');
+    expect(md).toContain('1. **Package**: [Travelski](https://uk.travelski.com/x) (Résidence Le Hameau), ₪3,200 per person');
+    expect(md).toContain('3. **Transfer**: no live price yet; look on [Alps2Alps](https://www.alps2alps.com), ₪320 est. per person');
+    expect(md).toContain('at the rates of 2026-12-04');
+  });
+
   it('groups the same stay on different dates into one card with date choices', () => {
     const a13 = deal({ id: 'a13', start: '2027-02-13', total: 5200 });
     const a14 = deal({ id: 'a14', start: '2027-02-14', total: 4900 });
@@ -114,5 +137,14 @@ describe('start dates to search', () => {
     expect(starts).toHaveLength(MAX_STARTS);
     expect(starts.slice(0, 3)).toEqual(['2027-02-06', '2027-02-13', '2027-02-20']);
     expect(starts[3]).toBe('2027-02-01');
+  });
+  it('searches only the dates the most people can make, when the admin chose that and no date fits all', () => {
+    const best = [{ start: '2027-02-15', free: ['a', 'b'], busy: ['c'] }, { start: '2027-02-20', free: ['a', 'b'], busy: ['c'] }];
+    const p = (mostPeopleDates: boolean) => ({
+      possibleStartDates: () => [], bestStartDates: () => best,
+      settings: { windowStart: '2027-02-01', windowEnd: '2027-02-28', tripNights: 7, mostPeopleDates },
+    }) as unknown as Party;
+    expect(candidateStarts(p(true))).toEqual(['2027-02-20', '2027-02-15']);
+    expect(candidateStarts(p(false))).toHaveLength(MAX_STARTS);
   });
 });

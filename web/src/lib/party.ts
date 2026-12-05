@@ -90,6 +90,20 @@ export interface PartySettings {
   destinationCountries: string[];
   /** Prefer lodging you can ski to and from. Missing means yes. */
   skiInSkiOut?: boolean;
+  /**
+   * What to do when no start date fits every member: true searches only the start dates that
+   * the most members can make; missing or false searches every start date in the window.
+   */
+  mostPeopleDates?: boolean;
+}
+
+/** One possible start date, with the members who can and cannot make the whole trip from it. */
+export interface StartOption {
+  start: IsoDate;
+  /** Ids of members who filled in and are free for every day of the trip. */
+  free: string[];
+  /** Ids of members who filled in and are busy on at least one day of it. */
+  busy: string[];
 }
 
 /** Checks settings and returns a cleaned copy (airport upper-cased). */
@@ -347,6 +361,36 @@ export class Party {
     return [...free]
       .filter((d) => Array.from({ length: n + 1 }, (_, i) => addDays(d, i)).every((x) => free.has(x)))
       .sort();
+  }
+
+  /**
+   * Every start date in the window with who can make it, among the members who filled in.
+   * The dates the most members can make come first, then the earliest.
+   */
+  startOptions(): StartOption[] {
+    const members = this.completeMembers();
+    const freeById = new Map(members.map((m) => [m.id, this.freeDays(m.id)]));
+    const n = this.settings.tripNights;
+    const last = addDays(this.settings.windowEnd, -n);
+    const out: StartOption[] = [];
+    for (const start of this.windowDays()) {
+      if (start > last) break;
+      const days = Array.from({ length: n + 1 }, (_, i) => addDays(start, i));
+      const free = members.filter((m) => days.every((d) => freeById.get(m.id)!.has(d))).map((m) => m.id);
+      out.push({ start, free, busy: members.filter((m) => !free.includes(m.id)).map((m) => m.id) });
+    }
+    return out.sort((a, b) => b.free.length - a.free.length || a.start.localeCompare(b.start));
+  }
+
+  /**
+   * The start dates the most members can make, when no date fits them all and at least one
+   * member can make some date. Empty otherwise.
+   */
+  bestStartDates(): StartOption[] {
+    if (this.possibleStartDates().length > 0) return [];
+    const all = this.startOptions();
+    const most = all[0]?.free.length ?? 0;
+    return most > 0 ? all.filter((o) => o.free.length === most) : [];
   }
 
   /** Price ranges every member who filled in has picked. */

@@ -30,6 +30,7 @@ export interface Part {
   title?: string; // what was priced, e.g. "easyJet, direct"
   url?: string; // where to book it
   quote?: Quote; // what the site quoted for this part
+  basis?: string; // for an estimate: what the figure is based on
 }
 
 /** The lodging or package the deal is built around, as the site listed it. */
@@ -160,6 +161,50 @@ export interface Booking {
   quote?: Quote;
 }
 
+/** A file name for a deal's export, e.g. "ski-deal-les-menuires-travelski-2027-02-13.md". */
+export function dealFileName(d: Deal): string {
+  const slug = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return `ski-deal-${slug(d.resort.name)}-${slug(d.name)}-${d.start}.md`;
+}
+
+/**
+ * One deal as a Markdown document: what it is, the price per person and how it is made up, where
+ * to book each part, and the small print. For saving or sending to the group.
+ */
+export function dealMarkdown(d: Deal, view: { rates: { date: string; perUnit: Record<string, number> }; people: number; group: number }): string {
+  const shekels = (n: number) => '₪' + Math.round(n).toLocaleString('en-US');
+  const cell = (s: string) => s.replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+  const rate = (q?: Quote) => (q ? quoteText(q, view.rates.perUnit[q.currency]) : '');
+  const lines: string[] = [];
+  lines.push(`# ${d.offer.title}, ${d.resort.name}`, '');
+  lines.push(`**${shekels(d.total)} per person, all in** · ${d.start} to ${d.end} (${d.nights} nights) · ${d.isPackage ? 'Package' : 'Self-assembled'} from ${d.name}`, '');
+  if (d.offer.image) lines.push(`![${cell(d.offer.title)}](${d.offer.image})`, '');
+  lines.push(`- **Resort:** ${d.resort.name}, ${d.resort.country}`);
+  lines.push(`- **Stay:** ${d.offer.lodging}`);
+  lines.push(`- **Slopes:** ${liftText(d, d.website)}`);
+  lines.push(`- **Priced for:** ${view.people} people sharing; the transfer is split by ${view.group}`);
+  if (d.badges.length) lines.push(`- **Marked as:** ${d.badges.join(', ')}`);
+  lines.push('', '## Price per person', '', '| Part | Price | From | Notes |', '| --- | ---: | --- | --- |');
+  if (d.isPackage) lines.push(`| Package (${includedText(d)}) | ${shekels(d.base)} | ${cell(d.name)} | ${cell(rate(d.offer.quote))} |`);
+  for (const p of d.parts) {
+    if (p.included) continue;
+    const from = p.estimate ? 'Estimate' : cell(p.source);
+    const notes = p.estimate ? (p.basis ?? 'Rule of thumb, not a live price') : [p.title, rate(p.quote)].filter(Boolean).join('; ');
+    lines.push(`| ${p.label} | ${shekels(p.price)}${p.estimate ? ' est.' : ''} | ${from} | ${cell(notes)} |`);
+  }
+  lines.push(`| **Total** | **${shekels(d.total)}** | | |`, '');
+  lines.push('## Where to book', '');
+  bookingList(d).forEach((b, i) => {
+    const where = b.url ? `[${b.site || 'link'}](${b.url})` : (b.site || 'at the resort');
+    lines.push(`${i + 1}. **${b.label}**: ${b.estimate ? 'no live price yet; look on ' : ''}${where}${b.what && !b.estimate ? ` (${cell(b.what)})` : ''}, ${shekels(b.price)}${b.estimate ? ' est.' : ''} per person`);
+  });
+  lines.push('', '## Small print', '');
+  if (d.offer.cancelText) lines.push(`- ${d.offer.cancelText}`);
+  if (d.offer.note) lines.push(`- ${d.offer.note}`);
+  lines.push(`- Prices were fetched live from each site and converted to shekels at the rates of ${view.rates.date}. "est." marks a figure that is not a live price. Check each site before booking.`);
+  return lines.join('\n') + '\n';
+}
+
 /** Where to look for a part when no site gave a live price for it. */
 const WHERE_TO_LOOK: Partial<Record<PartLabel, { site: string; url: string }>> = {
   Flight: { site: 'Kiwi.com', url: 'https://www.kiwi.com' },
@@ -233,11 +278,13 @@ export const MAX_STARTS = 14;
 
 /**
  * Start dates to search: every day the trip can start on (any weekday) that fits everyone who filled
- * in, or every day in the window while nobody has. Saturdays come first, because most Alpine
+ * in, or every day in the window while nobody has. When no date fits everyone and the admin chose
+ * so, only the dates the most members can make. Saturdays come first, because most Alpine
  * lodging changes over on Saturday, so those weeks are searched and shown first.
  */
 export function candidateStarts(party: Party, limit = MAX_STARTS): IsoDate[] {
   const starts = party.possibleStartDates();
+  if (starts.length === 0 && party.settings.mostPeopleDates) starts.push(...party.bestStartDates().map((o) => o.start));
   if (starts.length === 0) {
     const s = party.settings;
     const last = addDays(s.windowEnd, -s.tripNights);
