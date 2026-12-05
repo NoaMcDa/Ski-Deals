@@ -8,7 +8,7 @@
  * is marked as an estimate, so a reader can always tell a fetched price from a guess.
  */
 import { addDays, SUPPLIERS_BY_ID, type IsoDate, type PartySettings } from '../lib';
-import { isSkiIn, PARTS, type Deal, type Part, type PartLabel, type Quote } from '../app/deals';
+import { orderDeals, PARTS, type Deal, type Part, type PartLabel, type Quote } from '../app/deals';
 import { RESORTS_BY_ID } from '../app/resorts';
 import { RESORT_AIRPORT, type Currency, type PartKey, type SearchQuery, type SourceOffer } from './sources/types';
 
@@ -41,9 +41,6 @@ const ESTIMATE_EUR: Record<Exclude<PartKey, 'lodging'>, (nights: number) => numb
   food: (n) => 35 * n, // groceries and a few meals out
 };
 
-/** Deals kept per source for one resort and week, cheapest first. */
-const PER_SOURCE = 3;
-
 const round10 = (x: number) => Math.round(x / 10) * 10;
 const safeId = (s: string) => s.replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 60);
 
@@ -54,23 +51,6 @@ export function dealId(o: SourceOffer): string {
 interface Priced {
   offer: SourceOffer;
   ils: number;
-}
-
-function awardBadges(deals: Deal[]) {
-  deals.forEach((d) => (d.badges = []));
-  if (deals.length === 0) return;
-  const by = (xs: Deal[], key: (x: Deal) => number[]): Deal =>
-    xs.reduce((best, x) => {
-      const a = key(x), b = key(best);
-      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return (a[i] ?? 0) < (b[i] ?? 0) ? x : best;
-      return best;
-    });
-  const cheapest = by(deals, (d) => [d.total]);
-  cheapest.badges.push('Cheapest');
-  const flying = deals.filter((d) => d.isPackage && d.parts[0]?.included && d !== cheapest);
-  if (flying.length) by(flying, (d) => [d.parts.filter((p) => !p.included).length, d.total]).badges.push('Best value');
-  const rest = deals.filter((d) => d.badges.length === 0);
-  if (rest.length) by(rest, (d) => [d.bookings, d.offer.liftM ?? 9999, d.total]).badges.push('Most convenient');
 }
 
 /** Every deal for the Party's settings from the fetched batches, sorted for the deal finder. */
@@ -117,6 +97,9 @@ export function assembleDeals(
         // Keep stays of the Party's length, and stays one night shorter that end inside the week (some sites sell Sunday to Saturday, or Friday to Thursday).
         const shorter = o.nights === settings.tripNights - 1 && o.start >= addDays(start, -1) && addDays(o.start, o.nights) <= weekEnd;
         if (o.nights !== settings.tripNights && !shorter) continue;
+        // A site asked about one day may answer with a stay starting the day before or after. When that
+        // day is searched too, the stay belongs there, with that week's flight and transfer.
+        if (o.start !== start && starts.includes(o.start)) continue;
         if (m.supplierId ? !settings.packageSuppliers.includes(m.supplierId) : !settings.includeSelfAssembled) continue;
         const p = { offer: o, ils: ils(o) };
         if (!Number.isFinite(p.ils) || p.ils <= 0) continue;
@@ -126,7 +109,7 @@ export function assembleDeals(
       for (const [sourceId, list] of perSource) {
         const m = meta[sourceId]!;
         const isPackage = !!m.supplierId;
-        for (const { offer: o, ils: price } of list.sort((a, b) => a.ils - b.ils).slice(0, PER_SOURCE)) {
+        for (const { offer: o, ils: price } of list.sort((a, b) => a.ils - b.ils)) {
           const id = dealId(o);
           if (seen.has(id)) continue;
           let complete = true;
@@ -164,7 +147,7 @@ export function assembleDeals(
               id, source: sourceId, supplierId: m.supplierId ?? null, resortId: resort.id, title: o.title,
               lodging: o.lodging ? `${o.title}, ${o.lodging}` : o.title,
               liftM: o.liftM ?? null, cancelDays: null, cancelText: o.cancelText ?? 'Cancellation terms are on the site',
-              url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}),
+              url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}), ...(o.image ? { image: o.image } : {}),
             },
             resort,
             start: dealStart,
@@ -187,9 +170,5 @@ export function assembleDeals(
   }
 
   // With the ski-in, ski-out preference on (the default), those deals come first.
-  const skiFirst = settings.skiInSkiOut !== false;
-  const rank = (d: Deal) => (skiFirst && isSkiIn(d) ? 0 : 1);
-  out.sort((a, b) => rank(a) - rank(b) || a.total - b.total || a.start.localeCompare(b.start));
-  awardBadges(out);
-  return out;
+  return orderDeals(out, settings.skiInSkiOut !== false);
 }

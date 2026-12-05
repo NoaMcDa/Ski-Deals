@@ -12,7 +12,7 @@
  * page's Sitecore id), which is read from the public /ski/search page at run time. Travellers are
  * sent as one date of birth per adult. One search = 2 requests (page + search).
  */
-import { SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { photo, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson, getText } from './http';
 
 const ID = 'sunweb';
@@ -42,6 +42,7 @@ interface Result {
   name: string;
   /** Selling points, e.g. "Ski-in, ski-out access", "Just 150m from the ski lift", "Spa facilities". */
   usps?: string[];
+  images?: string[];
   urlWithFilters?: string;
   url?: string;
   price?: {
@@ -99,6 +100,8 @@ function parseResults(body: unknown, q: SearchQuery): SourceOffer[] {
       url: path ? ORIGIN + path : `${ORIGIN}/ski/search`,
       note: 'self-drive, no flight or transfer',
       ...slopeFrom(r.usps),
+      // The address is the full-size original (over 1 MB); the site's image server scales it on request.
+      ...photo(r.images?.[0] ? `${r.images[0].split('?')[0]}?width=640&mode=crop&scale=both` : undefined),
     });
   }
   return [...out.values()].sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);

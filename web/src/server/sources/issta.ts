@@ -19,7 +19,7 @@
  * Only the first page of hotels is read; the site pages with /ski/getmoreresults past 10 hotels.
  */
 import { parse } from 'node-html-parser';
-import { SourceError, type Currency, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { photo, SourceError, type Currency, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson, getText, parsePrice } from './http';
 import { addDays } from '../../lib/dates';
 
@@ -92,6 +92,7 @@ function parseResults(html: string, q: SearchQuery): SourceOffer[] {
     if (board?.[2]) includes.push('food');
     const airline = card.querySelector('input.GA4-Attributes')?.getAttribute('data-product-item_brand')?.trim();
     out.push({
+      ...photo(card.querySelector('.images-main-slider img')?.getAttribute('src')),
       source: ID,
       ref: `${card.getAttribute('data-hid')}-${u.searchParams.get('basisid') ?? ''}-${start}`,
       resortId: q.resortId,

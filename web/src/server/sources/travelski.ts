@@ -16,7 +16,7 @@
  * so when the query dates give fewer than 3 offers we also try one day later, then one day earlier
  * (Saturday is the main changeover; 1 to 3 requests).
  */
-import { SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { photo, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson } from './http';
 import { addDays } from '../../lib/dates';
 
@@ -57,6 +57,8 @@ interface Product {
   liheId: string;
   name: string;
   productPageUrl?: string;
+  image?: string;
+  imageMedium?: string;
   criterias?: string[];
   prestations?: Prestation[];
 }
@@ -94,6 +96,7 @@ function parseProducts(body: unknown, q: SearchQuery): SourceOffer[] {
         includes: food ? [...parts, 'food'] : [...parts],
         pricePerPerson, partyPrice: x.pricePerLogement, currency: 'GBP', url,
         liftM: dists.length ? Math.min(...dists) : undefined,
+        ...photo(p.imageMedium ?? p.image),
         cancelText: x.cancelationUntil && x.cancelationUntil >= today ? `free cancellation until ${x.cancelationUntil}` : undefined,
         note: `${x.skipass ?? 6}-day lift pass${parts.includes('gear') ? ' and ski hire' : ''}; room sleeps ${x.capacity}, price shared by ${q.adults}`,
       });

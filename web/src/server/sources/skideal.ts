@@ -19,7 +19,7 @@
  * starting within one day of q.start with q.nights nights. 1 request, more only past 12 hotels.
  */
 import { parse, type HTMLElement } from 'node-html-parser';
-import { SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { photo, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson, parsePrice } from './http';
 import { addDays, daysBetween } from '../../lib/dates';
 
@@ -140,6 +140,7 @@ async function search(q: SearchQuery, ctx: SourceContext): Promise<SourceOffer[]
         note: `"From" price per person, based on ${basis}.`,
         // The hotel's description on the card sometimes says "ski in\out".
         ...(/ski[- ]?in\s*[\\/&,-]*\s*(?:ski[- ]?)?out/i.test(card.text) ? { liftM: 0 } : {}),
+        ...photo(/url\(\s*['"]?([^'")]+)/.exec(card.querySelector('.item-thumbnail-image')?.getAttribute('style') ?? '')?.[1]),
       });
     }
     if (cards.length < PAGE_SIZE) break;

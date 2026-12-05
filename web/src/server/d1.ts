@@ -56,16 +56,18 @@ export class D1Store implements PartyStore {
 export class D1Cache implements OfferCache {
   constructor(private db: D1Like) {}
 
-  async getMany(keys: string[]): Promise<CacheRow[]> {
-    const out: CacheRow[] = [];
-    // D1 allows about 100 bound values per statement.
-    for (let i = 0; i < keys.length; i += 90) {
-      const chunk = keys.slice(i, i + 90);
-      const res = await this.db.prepare(`SELECT key, fetched_at, data, error FROM source_cache WHERE key IN (${chunk.map(() => '?').join(',')})`)
-        .bind(...chunk).all<{ key: string; fetched_at: string; data: string | null; error: string | null }>();
-      for (const r of res.results) out.push({ key: r.key, fetchedAt: r.fetched_at, data: r.data ? JSON.parse(r.data) : null, error: r.error });
-    }
-    return out;
+  async getMany(keys: string[], light = false): Promise<CacheRow[]> {
+    if (keys.length === 0) return [];
+    // The keys travel as one JSON list, so this is a single query however many there are
+    // (D1 allows about 100 bound values per statement, and few queries per request).
+    const cols = light
+      ? "key, fetched_at, NULL AS data, error, CASE WHEN data IS NOT NULL AND json_valid(data) AND json_type(data) = 'array' THEN json_array_length(data) ELSE 0 END AS n"
+      : 'key, fetched_at, data, error, NULL AS n';
+    const res = await this.db.prepare(`SELECT ${cols} FROM source_cache WHERE key IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(keys)).all<{ key: string; fetched_at: string; data: string | null; error: string | null; n: number | null }>();
+    return res.results.map((r) => ({
+      key: r.key, fetchedAt: r.fetched_at, data: r.data ? JSON.parse(r.data) : null, error: r.error, ...(light ? { count: r.n ?? 0 } : {}),
+    }));
   }
 
   async list(prefix: string, limit: number): Promise<CacheRow[]> {

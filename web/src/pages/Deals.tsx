@@ -1,11 +1,11 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { addDays } from '../lib';
-import { ils, long, span } from '../app/format';
+import { ils, long, span, weekdayMon0 } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
-  airlineOf, bookingList, bookingsText, candidateStarts, includedText, inRanges, isSkiIn, liftText, quoteText, sortDeals,
-  type Deal, type DealSort, type DealsView, type PartLabel,
+  airlineOf, bookingList, bookingsText, candidateStarts, groupStays, includedText, inRanges, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
+  type Deal, type DealSort, type DealsView, type PartLabel, type Stay,
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
 import { toggleCompare } from '../app/store';
@@ -101,13 +101,99 @@ function Bookings({ d, rates }: { d: Deal; rates: Record<string, number> }) {
   );
 }
 
+/** Stays shown at first, and added by each "Show more". */
+const PAGE = 24;
+
+const WEEKDAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const datesLabel = (d: Deal) => `${WEEKDAY[weekdayMon0(d.start)]} ${span(d.start, d.end)}`;
+
+/** One stay: its card shows the chosen date's deal, with the other dates as choices. */
+function StayCard({ stay, index, rates }: { stay: Stay; index: number; rates: Record<string, number> }) {
+  const { id, party, isAdmin, act, busy, setError, compare } = useParty();
+  const [picked, setPicked] = useState<string | null>(null);
+  const d = stay.options.find((o) => o.id === picked) ?? stay.best;
+  const lowest = Math.min(...stay.options.map((o) => o.total));
+  const inCompare = compare.includes(d.id);
+  const inVote = party.options.has(d.id);
+  return (
+    <article className="card deal" style={{ '--i': Math.min(index, 8) } as CSSProperties}>
+      {d.offer.image && (
+        <img className="deal-photo" src={d.offer.image} alt={`${d.offer.title}, photo from ${d.website}`} loading="lazy" decoding="async"
+          referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+      )}
+      <div className="wrap" style={{ gap: 6, alignItems: 'center' }}>
+        <span className={`tag ${d.isPackage ? 'pkg' : 'self'}`}>{d.isPackage ? 'Package' : 'Self-assembled'}</span>
+        {d.badges.map((b) => <span key={b} className="tag badge">{b}</span>)}
+        {inVote && <span className="tag ok">In the vote</span>}
+      </div>
+      <div className="deal-head">
+        <div className="stack-4" style={{ gap: 3, minWidth: 0 }}>
+          <h2>{d.name}</h2>
+          <span className="deal-where">{d.resort.name}, {d.resort.country} · {datesLabel(d)}</span>
+          <span className="deal-stay">{d.offer.lodging}</span>
+        </div>
+        <div className="deal-price">
+          <div className="price-big">{ils(d.total)}</div>
+          <div className="price-sub">per person, all in</div>
+        </div>
+      </div>
+      {stay.options.length > 1 && (
+        <div className="dates">
+          <h3>{stay.options.length} dates for this stay. Tap one to see its price and flights.</h3>
+          <div className="dates-row" role="group" aria-label="Dates for this stay">
+            {stay.options.map((o) => (
+              <button key={o.id} type="button" className={`date-chip ${o.id === d.id ? 'on' : ''} ${o.total === lowest ? 'low' : ''}`}
+                aria-pressed={o.id === d.id} onClick={() => setPicked(o.id)}>
+                <span>{datesLabel(o)}</span>
+                <b>{ils(o.total)}</b>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <Slope d={d} />
+      <div className="parts">
+        {d.parts.map((p) => {
+          const airline = airlineOf(p);
+          return (
+            <div key={p.label} className={`part ${p.included ? 'in' : d.isPackage ? 'add' : ''}`} title={p.title}>
+              <span className="k"><Icon name={PART_ICON[p.label]} size={13} />{p.label}</span>
+              <span className="v">{p.included ? 'Included' : `${d.isPackage ? '+' : ''}${ils(p.price)}${p.estimate ? ' est.' : ''}`}</span>
+              {!p.included && airline && <span className="src air">{airline}</span>}
+              {!p.included && <span className="src">{airline ? `on ${p.source}` : p.source}</span>}
+            </div>
+          );
+        })}
+      </div>
+      <Calc d={d} rates={rates} />
+      <Bookings d={d} rates={rates} />
+      <div className="facts">
+        <span>{d.offer.cancelText}</span>
+        {d.offer.note && <span className="muted">{d.offer.note}</span>}
+      </div>
+      <div className="grid2" style={{ gap: 8 }}>
+        <button className={`btn ${inCompare ? 'on' : 'ghost'}`} aria-pressed={inCompare}
+          onClick={() => { if (!toggleCompare(id, d.id)) setError('You can compare up to 3 deals. Remove one first.'); else setError(null); }}>
+          {inCompare ? 'In comparison' : 'Add to comparison'}
+        </button>
+        {isAdmin ? (
+          <button className="btn" disabled={busy} onClick={() => act(inVote ? { type: 'removeOption', optionId: d.id } : { type: 'addOption', dealId: d.id })}>
+            {inVote ? 'Remove from vote' : 'Add to vote'}
+          </button>
+        ) : <span />}
+      </div>
+    </article>
+  );
+}
+
 export default function Deals() {
-  const { id, party, isAdmin, act, busy, error, setError, compare } = useParty();
+  const { id, party, error, compare } = useParty();
   const s = party.settings;
-  const starts = useMemo(() => candidateStarts(party), [party]);
+  const starts = useMemo(() => [...candidateStarts(party)].sort(), [party]);
   const [start, setStart] = useState<string>('all');
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<DealSort>('recommended');
+  const [limit, setLimit] = useState(PAGE);
   const shared = party.sharedPriceRanges();
   const [budgetOnly, setBudgetOnly] = useState(shared.length > 0);
   const { view, error: dealsError, reload } = useDeals(true);
@@ -115,20 +201,29 @@ export default function Deals() {
   const jobs = view?.jobs;
   const failing = view?.sources.filter((x) => x.failed > 0 && !x.pausedUntil) ?? [];
   const waiting = view?.sources.filter((x) => x.deferred > 0 || x.pausedUntil) ?? [];
-  const shown = sortDeals(all.filter((d) =>
-    (start === 'all' || d.start === start) &&
-    (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter)) &&
-    (!budgetOnly || inRanges(d.total, shared))), sort);
+  // One card per stay; its dates are choices inside the card.
+  const { shown, stays } = useMemo(() => {
+    const shown = sortDeals(all.filter((d) =>
+      (start === 'all' || d.start === start) &&
+      (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter)) &&
+      (!budgetOnly || inRanges(d.total, shared))), sort);
+    return { shown, stays: groupStays(shown) };
+    // `shared` is derived from the Party on every render; the Party itself is the dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all, start, filter, sort, budgetOnly, party]);
   const span2 = sharedSpan(shared);
   const nCmp = compare.length;
   const withOffers = view?.sources.filter((x) => x.offers > 0).length ?? 0;
+  const rates = view?.rates.perUnit ?? {};
+  const more = stays.length - limit;
 
   return (
     <main className="page deals">
       <div className="stack deals-intro" style={{ gap: 14 }}>
         <div className="stack-4">
           <div className="eyebrow">Deals for {s.title}</div>
-          <h1>{shown.length} {shown.length === 1 ? 'option' : 'options'}{budgetOnly ? ' in your budget' : ''}</h1>
+          <h1>{stays.length} {stays.length === 1 ? 'stay' : 'stays'}{budgetOnly ? ' in your budget' : ''}</h1>
+          {view && <p className="help">{shown.length} {shown.length === 1 ? 'deal' : 'deals'} over {starts.length} {starts.length === 1 ? 'start date' : 'start dates'}. Each card is one place to stay; its dates are choices inside the card.</p>}
         </div>
         <div className="wrap" style={{ gap: 6 }}>
           <span className="pill light">{s.tripNights} nights</span>
@@ -138,20 +233,20 @@ export default function Deals() {
           {s.skiInSkiOut !== false && <span className="pill light">Ski-in, ski-out first</span>}
         </div>
 
-        {starts.length > 1 && (
-          <div className="wrap" role="group" aria-label="Dates">
-            <button className={`chip sm ${start === 'all' ? 'on' : ''}`} aria-pressed={start === 'all'} onClick={() => setStart('all')}>All dates</button>
-            {starts.map((d) => (
-              <button key={d} className={`chip sm ${start === d ? 'on' : ''}`} aria-pressed={start === d} onClick={() => setStart(d)}>{span(d, addDays(d, s.tripNights))}</button>
-            ))}
-          </div>
-        )}
         <div className="wrap" role="group" aria-label="Deal type">
           {([['all', 'All'], ['package', 'Packages'], ['self-assembled', 'Self-assembled'], ['ski-in', 'Ski-in, ski-out']] as const).map(([k, label]) => (
-            <button key={k} className={`chip ${filter === k ? 'on' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}</button>
+            <button key={k} className={`chip ${filter === k ? 'on' : ''}`} aria-pressed={filter === k} onClick={() => { setFilter(k); setLimit(PAGE); }}>{label}</button>
           ))}
         </div>
         <div className="wrap" style={{ alignItems: 'center', gap: '10px 18px' }}>
+          {starts.length > 1 && (
+            <label className="sort">Dates
+              <select value={start} onChange={(e) => { setStart(e.target.value); setLimit(PAGE); }}>
+                <option value="all">Any of {starts.length} start dates</option>
+                {starts.map((d) => <option key={d} value={d}>{WEEKDAY[weekdayMon0(d)]} {span(d, addDays(d, s.tripNights))}</option>)}
+              </select>
+            </label>
+          )}
           <label className="sort">Sort by
             <select value={sort} onChange={(e) => setSort(e.target.value as DealSort)}>
               {SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
@@ -159,7 +254,7 @@ export default function Deals() {
           </label>
           {shared.length > 0 && (
             <label className="row" style={{ fontSize: 14, gap: 8 }}>
-              <input type="checkbox" checked={budgetOnly} onChange={() => setBudgetOnly(!budgetOnly)} style={{ width: 20, height: 20 }} />
+              <input type="checkbox" checked={budgetOnly} onChange={() => { setBudgetOnly(!budgetOnly); setLimit(PAGE); }} style={{ width: 20, height: 20 }} />
               Only deals in the shared budget
             </label>
           )}
@@ -170,6 +265,7 @@ export default function Deals() {
           <div className="search-status" role="status">
             <div className="between"><span>Searching the sites: {jobs.done + jobs.failed} of {jobs.total} searches done</span><span>{all.length} deals so far</span></div>
             <div className="search-bar"><i style={{ width: `${Math.round(((jobs.done + jobs.failed) / Math.max(1, jobs.total)) * 100)}%` }} /></div>
+            <span className="small muted">Saturday starts are searched first, then the other days. New deals are added to the list every few seconds.</span>
           </div>
         )}
         {jobs && jobs.pending === 0 && (
@@ -193,7 +289,7 @@ export default function Deals() {
           </details>
         )}
         {error && <div className="error" role="alert">{error}</div>}
-        {view && shown.length === 0 && (
+        {view && stays.length === 0 && (
           <p className="help">{all.length === 0
             ? (jobs && jobs.pending > 0 ? 'No deals yet. They appear here as each site answers.' : 'No site has a trip on sale for these dates and destinations.')
             : `Nothing matches. Try another filter${budgetOnly ? ' or show deals outside the budget' : ''}.`}</p>
@@ -201,67 +297,19 @@ export default function Deals() {
       </div>
 
       <div className="deal-grid">
-        {shown.map((d, i) => {
-          const inCompare = compare.includes(d.id);
-          const inVote = party.options.has(d.id);
-          return (
-            <article key={d.id} className="card deal" style={{ '--i': Math.min(i, 8) } as CSSProperties}>
-              <div className="wrap" style={{ gap: 6, alignItems: 'center' }}>
-                <span className={`tag ${d.isPackage ? 'pkg' : 'self'}`}>{d.isPackage ? 'Package' : 'Self-assembled'}</span>
-                {d.badges.map((b) => <span key={b} className="tag badge">{b}</span>)}
-                {inVote && <span className="tag ok">In the vote</span>}
-              </div>
-              <div className="deal-head">
-                <div className="stack-4" style={{ gap: 3, minWidth: 0 }}>
-                  <h2>{d.name}</h2>
-                  <span className="deal-where">{d.resort.name}, {d.resort.country} · {span(d.start, d.end)}</span>
-                  <span className="deal-stay">{d.offer.lodging}</span>
-                </div>
-                <div className="deal-price">
-                  <div className="price-big">{ils(d.total)}</div>
-                  <div className="price-sub">per person, all in</div>
-                </div>
-              </div>
-              <Slope d={d} />
-              <div className="parts">
-                {d.parts.map((p) => {
-                  const airline = airlineOf(p);
-                  return (
-                    <div key={p.label} className={`part ${p.included ? 'in' : d.isPackage ? 'add' : ''}`} title={p.title}>
-                      <span className="k"><Icon name={PART_ICON[p.label]} size={13} />{p.label}</span>
-                      <span className="v">{p.included ? 'Included' : `${d.isPackage ? '+' : ''}${ils(p.price)}${p.estimate ? ' est.' : ''}`}</span>
-                      {!p.included && airline && <span className="src air">{airline}</span>}
-                      {!p.included && <span className="src">{airline ? `on ${p.source}` : p.source}</span>}
-                    </div>
-                  );
-                })}
-              </div>
-              <Calc d={d} rates={view?.rates.perUnit ?? {}} />
-              <Bookings d={d} rates={view?.rates.perUnit ?? {}} />
-              <div className="facts">
-                <span>{d.offer.cancelText}</span>
-                {d.offer.note && <span className="muted">{d.offer.note}</span>}
-              </div>
-              <div className="grid2" style={{ gap: 8 }}>
-                <button className={`btn ${inCompare ? 'on' : 'ghost'}`} aria-pressed={inCompare}
-                  onClick={() => { if (!toggleCompare(id, d.id)) setError('You can compare up to 3 deals. Remove one first.'); else setError(null); }}>
-                  {inCompare ? 'In comparison' : 'Add to comparison'}
-                </button>
-                {isAdmin ? (
-                  <button className="btn" disabled={busy} onClick={() => act(inVote ? { type: 'removeOption', optionId: d.id } : { type: 'addOption', dealId: d.id })}>
-                    {inVote ? 'Remove from vote' : 'Add to vote'}
-                  </button>
-                ) : <span />}
-              </div>
-            </article>
-          );
-        })}
+        {stays.slice(0, limit).map((stay, i) => <StayCard key={stay.key} stay={stay} index={i % PAGE} rates={rates} />)}
       </div>
+      {more > 0 && (
+        <button type="button" className="btn big" onClick={() => setLimit(limit + PAGE)}>
+          Show {Math.min(PAGE, more)} more {more === 1 ? 'stay' : 'stays'} ({more} not shown yet)
+        </button>
+      )}
 
       <p className="small muted">
         Every price is the full trip per person, for {view?.people ?? 2} sharing: flight, lodging, transfer, lift pass, gear and food.
         The transfer is a private vehicle shared by the group of {view?.group ?? 2}.
         Prices come live from each site and are converted to shekels{view ? ` at the rates of ${long(view.rates.date)}` : ''}. Anything a package leaves out is added from another site; “est.” marks a rule-of-thumb figure where no site gave a price.
+        Every start day the group can do is searched, up to {MAX_STARTS} of them, and every offer a site returns for a resort and date is listed (each site returns its 12 cheapest).
       </p>
 
       <div className="dock">
