@@ -20,7 +20,7 @@ export default function Home() {
     setBusy(true);
     try {
       const id = await createSample();
-      navigate(`/p/${id}`);
+      navigate(`/p/${id}`, { viewTransition: true });
     } catch (e) {
       if (e instanceof ApiError) setError(e.message);
       else throw e;
@@ -31,12 +31,19 @@ export default function Home() {
 
   return (
     <main className="page">
-      <div className="stack-4">
+      <section className="hero">
         <div className="eyebrow">Plan a ski trip as a group</div>
-        <h1>Your Parties</h1>
-        <p className="help">A Party is one trip. The admin sets the dates, destinations and budget ranges, everyone marks when they can go and what they can spend, then the group votes on resorts and deals.</p>
-      </div>
-      <Link className="btn primary big" to="/new">Create a Party</Link>
+        <h1>Find the ski week your whole group can do</h1>
+        <p>A Party is one trip. The admin sets the dates, destinations and budget ranges, everyone marks when they can go and what they can spend, then the group votes on resorts and deals.</p>
+        <span className="hero-sun" aria-hidden="true" />
+        <svg className="hero-art" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 120 L0 78 L70 40 L130 74 L210 18 L290 80 L350 48 L430 86 L500 34 L560 70 L600 52 L600 120 Z" fill="#DCE8EA" opacity=".55" />
+          <path d="M210 18 L232 40 L216 44 L198 32 Z M500 34 L520 52 L506 55 L490 44 Z" fill="#FFFFFF" opacity=".9" />
+          <path d="M0 120 L0 98 L90 66 L170 100 L260 58 L350 102 L440 72 L530 104 L600 84 L600 120 Z" fill="#F2F5F3" />
+        </svg>
+      </section>
+      <Link viewTransition className="btn primary big" to="/new">Create a Party</Link>
+      <h2>Your Parties</h2>
       {error && <div className="error" role="alert">{error}</div>}
       {ids.length === 0 && <p className="help">No Parties in this browser yet. Create one, open an invite link someone sent you, or try the sample Party.</p>}
       {ids.map((id) => {
@@ -54,7 +61,7 @@ export default function Home() {
         const p = v.party;
         const status = !v.me ? 'Not a member' : v.me.status === 'pending' ? 'Waiting for approval' : p?.votingOpen ? 'Voting' : 'Collecting dates';
         return (
-          <Link key={id} to={`/p/${id}`} className="card party-link">
+          <Link viewTransition key={id} to={`/p/${id}`} className="card party-link">
             <div className="between">
               <h2>{s.title}</h2>
               <span className={`tag ${p?.votingOpen ? 'ok' : 'wait'}`}>{status}</span>

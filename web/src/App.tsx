@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { Navigate, NavLink, Route, Routes, useParams, Link } from 'react-router-dom';
+import { Navigate, NavLink, Outlet, useParams, Link, type RouteObject } from 'react-router-dom';
 import { loadParty, useAppState } from './app/store';
+import { Icon } from './app/ResortArt';
 import Home from './pages/Home';
 import PartyForm from './pages/PartyForm';
 import Manage from './pages/Manage';
@@ -18,17 +19,17 @@ function TopBar() {
   return (
     <header className="topbar">
       <div className="topbar-inner">
-        <Link to="/" className="brand">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 20l6-11 4 6 3-4 5 9z" /><path d="M8 11l1.5 2 1.5-1.5" /></svg>
+        <Link viewTransition to="/" className="brand">
+          <span className="brand-mark"><Icon name="mountain" size={18} /></span>
           Ski Deals
         </Link>
         {inside && id && (
           <>
             <nav aria-label="Party">
-              <NavLink end to={`/p/${id}`}>Overview</NavLink>
-              <NavLink to={`/p/${id}/me`}>My dates and budget</NavLink>
-              <NavLink to={`/p/${id}/vote`}>Vote</NavLink>
-              <NavLink to={`/p/${id}/deals`}>Deals</NavLink>
+              <NavLink viewTransition end to={`/p/${id}`}>Overview</NavLink>
+              <NavLink viewTransition to={`/p/${id}/me`}>My dates<span className="wide"> and budget</span></NavLink>
+              <NavLink viewTransition to={`/p/${id}/vote`}>Vote</NavLink>
+              <NavLink viewTransition to={`/p/${id}/deals`}>Deals</NavLink>
             </nav>
             <span className="viewer">You: {view!.me!.name}{view!.isAdmin ? ' (admin)' : ''}</span>
           </>
@@ -65,7 +66,7 @@ function PartyRoute({ children }: { children: React.ReactNode }) {
         <h1>{error.status === 404 ? 'Party not found' : 'Can’t open this Party'}</h1>
         <p className="help">{error.status === 404 ? 'Check that you have the whole invite link. The admin can send it again.' : error.message}</p>
         {error.status !== 404 && <button className="btn" onClick={() => void loadParty(id)}>Try again</button>}
-        <Link className="btn primary" to="/">Go to your Parties</Link>
+        <Link viewTransition className="btn primary" to="/">Go to your Parties</Link>
       </main>
     );
   }
@@ -82,27 +83,26 @@ function PartyRoute({ children }: { children: React.ReactNode }) {
   );
 }
 
-export default function App() {
-  return (
-    <Routes>
-      <Route path="/" element={<><TopBar /><Home /></>} />
-      <Route path="/new" element={<><TopBar /><PartyForm /></>} />
-      <Route path="/p/:id/*" element={<><TopBar /><PartyRoute><PartyRoutes /></PartyRoute></>} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
-  );
-}
-
-function PartyRoutes() {
-  return (
-    <Routes>
-      <Route index element={<Manage />} />
-      <Route path="edit" element={<PartyForm />} />
-      <Route path="me" element={<MemberPage />} />
-      <Route path="join" element={<Navigate to=".." relative="path" replace />} />
-      <Route path="vote" element={<VotePage />} />
-      <Route path="deals" element={<Deals />} />
-      <Route path="compare" element={<Compare />} />
-    </Routes>
-  );
-}
+/**
+ * The app's pages. They are given to the router as data (not as nested <Routes>), because only
+ * then does a link's `viewTransition` reach the router and animate the change of page.
+ */
+export const routes: RouteObject[] = [
+  { path: '/', element: <><TopBar /><Home /></> },
+  { path: '/new', element: <><TopBar /><PartyForm /></> },
+  {
+    path: '/p/:id',
+    element: <><TopBar /><PartyRoute><Outlet /></PartyRoute></>,
+    children: [
+      { index: true, element: <Manage /> },
+      { path: 'edit', element: <PartyForm /> },
+      { path: 'me', element: <MemberPage /> },
+      { path: 'join', element: <Navigate to=".." relative="path" replace /> },
+      { path: 'vote', element: <VotePage /> },
+      { path: 'deals', element: <Deals /> },
+      { path: 'compare', element: <Compare /> },
+      { path: '*', element: <Navigate to=".." relative="path" replace /> },
+    ],
+  },
+  { path: '*', element: <Navigate to="/" replace /> },
+];

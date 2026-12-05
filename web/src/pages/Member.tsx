@@ -14,7 +14,7 @@ export function PartyInvite({ info: s, admin }: { info: InviteInfo; admin: strin
     <div className="card dark" style={{ gap: 6 }}>
       <div className="eyebrow">Party invite · admin: {admin}</div>
       <h1 style={{ fontSize: 24 }}>{s.title}</h1>
-      {s.description && <p style={{ fontSize: 14, lineHeight: 1.45, color: '#E2E8EE' }}>{s.description}</p>}
+      {s.description && <p style={{ fontSize: 14, lineHeight: 1.45, color: 'var(--on-night-soft)' }}>{s.description}</p>}
       <div className="wrap" style={{ marginTop: 6 }}>
         <span className="pill">Flying from {s.departureAirport === 'TLV' ? 'Tel Aviv' : s.departureAirport}</span>
         <span className="pill">{countries}</span>
@@ -93,7 +93,7 @@ export default function MemberPage() {
     const ok = await act({ type: 'setConstraints', mode, dates: [...marked], picks: [...picks] });
     if (ok) {
       setSaved(true);
-      navigate(party.votingOpen ? `/p/${id}/vote` : `/p/${id}`);
+      navigate(party.votingOpen ? `/p/${id}/vote` : `/p/${id}`, { viewTransition: true });
     }
   }
 
@@ -132,8 +132,8 @@ export default function MemberPage() {
           </div>
         ))}
         <div className="legend">
-          <span><span className="swatch" style={{ background: mode === 'whitelist' ? '#1B6B45' : '#E2F0E8' }} />Counts as available</span>
-          <span><span className="swatch" style={{ border: '1px solid #8A9AAA', background: '#fff', width: 12, height: 12 }} />Not available</span>
+          <span><span className="swatch" style={{ background: mode === 'whitelist' ? 'var(--ok)' : 'var(--ok-soft)' }} />Counts as available</span>
+          <span><span className="swatch" style={{ border: '1px solid var(--field-strong)', background: 'var(--surface)', width: 12, height: 12 }} />Not available</span>
           <span>Tap a day to switch it</span>
         </div>
         {available.length > 0 && <p className="small muted">You can go: {runsText(available)}</p>}
@@ -154,7 +154,7 @@ export default function MemberPage() {
             );
           })}
         </div>
-        <div className="between" style={{ paddingTop: 4, borderTop: '1px solid #E6EBF0' }}>
+        <div className="between" style={{ paddingTop: 4, borderTop: '1px solid var(--line-soft)' }}>
           <span className="help">Your budget</span>
           <span className="num" style={{ fontSize: 18, fontWeight: 700 }}>{budgetLabel}</span>
         </div>

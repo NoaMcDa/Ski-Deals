@@ -31,7 +31,8 @@ export interface DealOffer {
   resortId: string;
   title: string; // hotel or residence name
   lodging: string; // title plus board or type, for cards
-  liftM: number | null; // metres to the nearest lift, 0 = ski-in, ski-out, null = the site does not say
+  liftM: number | null; // metres to the slopes or the nearest lift, 0 = ski-in, ski-out, null = the site gives no distance
+  slopeText?: string; // the site's own words about the way to the slopes, e.g. "Directly by the slopes"
   cancelDays: number | null;
   cancelText: string;
   url: string;
@@ -79,10 +80,81 @@ export interface DealsView {
 }
 
 export const bookingsText = (d: Deal) => (d.bookings === 1 ? '1 booking' : `${d.bookings} separate bookings`);
-export const liftText = (d: Deal) =>
-  d.offer.liftM === null ? 'Distance to the lift not stated' : d.offer.liftM === 0 ? 'Ski-in, ski-out' : `${d.offer.liftM} m to the nearest lift`;
 export const isSkiIn = (d: Deal) => d.offer.liftM === 0;
 export const addons = (d: Deal) => d.parts.filter((p) => !p.included);
+
+/** A walk to the slopes in ski boots, carrying skis: about 70 metres a minute. */
+const WALK_M_PER_MIN = 70;
+export const walkMinutes = (metres: number) => Math.max(1, Math.round(metres / WALK_M_PER_MIN));
+
+/** How close the stay is to the slopes, for a card. `site` is named when it does not publish the distance. */
+export function liftText(d: Deal, site?: string | null): string {
+  const m = d.offer.liftM;
+  if (m === null) {
+    if (d.offer.slopeText) return `${site ?? 'The site'} says: “${d.offer.slopeText}”`;
+    return site ? `Distance to the slopes is not stated by ${site}` : 'Distance to the slopes not stated';
+  }
+  if (m === 0) return 'On the slopes: ski-in, ski-out';
+  const metres = m >= 1000 ? `${(m / 1000).toLocaleString('en-US')} km` : `${m} m`;
+  return `${metres} from the slopes or lift, about ${walkMinutes(m)} min on foot`;
+}
+
+/** The airline of a flight part. Flight sources title their offers "<airline>[ / <airline>], <stops>". */
+export function airlineOf(p: Part): string {
+  if (p.label !== 'Flight' || p.estimate || !p.title) return '';
+  return p.title.split(',')[0]!.trim();
+}
+
+/** One thing to book for a deal, with where to book it. */
+export interface Booking {
+  label: PartLabel | 'Package';
+  /** What is being booked, e.g. the residence or "LOT, direct out, 1 stop back". */
+  what: string;
+  /** The site's name as shown to people. */
+  site: string;
+  /** Shekels per person. */
+  price: number;
+  /** Where to book it. Absent when no site gave a live price. */
+  url?: string;
+  /** True when the price is a rule of thumb and `url` (if any) is only a place to look. */
+  estimate: boolean;
+}
+
+/** Where to look for a part when no site gave a live price for it. */
+const WHERE_TO_LOOK: Partial<Record<PartLabel, { site: string; url: string }>> = {
+  Flight: { site: 'Kiwi.com', url: 'https://www.kiwi.com' },
+  Transfer: { site: 'Alps2Alps', url: 'https://www.alps2alps.com' },
+  Gear: { site: 'Skiset', url: 'https://www.skiset.com' },
+};
+
+/** Everything a person has to book for this deal, in the order of the trip. Its length is `d.bookings`. */
+export function bookingList(d: Deal): Booking[] {
+  const out: Booking[] = [];
+  if (d.isPackage) {
+    out.push({ label: 'Package', what: d.offer.title, site: d.name, price: d.base, url: d.offer.url, estimate: false });
+  }
+  for (const p of d.parts) {
+    if (p.included || p.label === 'Food') continue;
+    if (p.estimate) {
+      const look = WHERE_TO_LOOK[p.label];
+      out.push({ label: p.label, what: 'No live price yet', site: look?.site ?? '', price: p.price, estimate: true, ...(look ? { url: look.url } : {}) });
+    } else {
+      out.push({ label: p.label, what: p.title ?? '', site: p.source, price: p.price, estimate: false, ...(p.url ? { url: p.url } : {}) });
+    }
+  }
+  return out;
+}
+
+export type DealSort = 'recommended' | 'price' | 'lift';
+
+/** Orders deals for the list. `recommended` keeps the server's order (ski-in, ski-out first when the Party asks for it). */
+export function sortDeals(deals: Deal[], sort: DealSort): Deal[] {
+  if (sort === 'recommended') return deals;
+  // Stays with a distance first, then those the site only describes in words, then the rest.
+  const lift = (d: Deal) => d.offer.liftM ?? (d.offer.slopeText ? 100_000 : 200_000);
+  return [...deals].sort((a, b) =>
+    (sort === 'lift' ? lift(a) - lift(b) : 0) || a.total - b.total || a.start.localeCompare(b.start));
+}
 
 /** Start dates to search: the ones that fit everyone, else Saturdays that fit the window. */
 export function candidateStarts(party: Party, limit = 3): IsoDate[] {

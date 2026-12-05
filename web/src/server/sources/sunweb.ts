@@ -40,6 +40,8 @@ const MEAL_LABEL: Record<string, string> = { LG: 'lodging only', LO: 'lodging on
 interface Result {
   id: number;
   name: string;
+  /** Selling points, e.g. "Ski-in, ski-out access", "Just 150m from the ski lift", "Spa facilities". */
+  usps?: string[];
   urlWithFilters?: string;
   url?: string;
   price?: {
@@ -48,6 +50,22 @@ interface Result {
     includedServices?: { skipass?: string };
     acmInformation?: { departureDateRaw?: string; durationRaw?: number; mealplanCode?: string };
   };
+}
+
+/**
+ * What the selling points say about the way to the slopes. Ski-in, ski-out wording gives 0 metres and a
+ * stated distance gives that many; anything vaguer ("Close to the slopes") is passed on in Sunweb's words.
+ */
+export function slopeFrom(usps: string[] | undefined): { liftM?: number; slopeText?: string } {
+  const about = (usps ?? []).map((u) => u.trim())
+    .filter((u) => /\b(ski[- ]?in|slopes?|pistes?|lift|gondola)\b/i.test(u) && !/\b(views?|school|bus)\b/i.test(u));
+  const skiIn = about.find((u) => /ski[- ]?in\b.{0,3}ski[- ]?out/i.test(u));
+  if (skiIn) return { liftM: 0, slopeText: skiIn };
+  for (const u of about) {
+    const m = u.match(/(\d{1,4})\s*(?:m|metres?|meters?)\b/i);
+    if (m) return { liftM: Number(m[1]), slopeText: u };
+  }
+  return about[0] ? { slopeText: about[0] } : {};
 }
 
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
@@ -80,6 +98,7 @@ function parseResults(body: unknown, q: SearchQuery): SourceOffer[] {
       includes, pricePerPerson: Math.round(p.totalPrice / q.adults), currency: 'GBP',
       url: path ? ORIGIN + path : `${ORIGIN}/ski/search`,
       note: 'self-drive, no flight or transfer',
+      ...slopeFrom(r.usps),
     });
   }
   return [...out.values()].sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);

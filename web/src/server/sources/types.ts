@@ -43,8 +43,10 @@ export interface SourceOffer {
   currency: Currency;
   /** A link a person can open to see or book this offer. */
   url: string;
-  /** Metres to the nearest lift; 0 means ski-in, ski-out. Leave out when the site does not say. */
+  /** Metres to the slopes or the nearest lift; 0 means ski-in, ski-out. Leave out when the site does not say. */
   liftM?: number;
+  /** The site's own words about the way to the slopes, e.g. "Directly by the slopes", when it gives no clear distance. */
+  slopeText?: string;
   /** Cancellation terms in a few words, when the site states them. */
   cancelText?: string;
   /** Anything a reader must know about this price, e.g. "from price for the season". */
