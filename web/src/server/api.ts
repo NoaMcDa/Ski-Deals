@@ -197,7 +197,10 @@ export async function createParty(store: PartyStore, adminName: unknown, setting
   return { id, memberId: adminId, key, view: await viewFor(row, key) };
 }
 
-/** A fresh copy of the sample Party, with you as its admin, to try the app. */
+/** Whether the app is being run on the developer's own computer and not on the public site. */
+export const isLocalHost = (hostname: string) => hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+
+/** A fresh copy of the sample Party, with you as its admin, to try the app. Development only. */
 export async function createSample(store: PartyStore) {
   const id = randomToken(16);
   const key = randomToken(32);
@@ -359,7 +362,11 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
       const body = await readBody(req);
       return json(201, await createParty(store, body.adminName, body.settings as PartySettings));
     }
-    if (req.method === 'POST' && id === 'sample' && !sub) return json(201, await createSample(store));
+    // The sample Party is a development aid: it exists only when the app runs on this computer.
+    if (req.method === 'POST' && id === 'sample' && !sub) {
+      if (!isLocalHost(new URL(req.url).hostname)) throw new HttpError(404, 'Not found');
+      return json(201, await createSample(store));
+    }
     if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new HttpError(404, 'No such Party. Check the invite link.');
     if (req.method === 'GET' && !sub) return json(200, await viewFor(await load(store, id), key));
     if (req.method === 'POST' && sub === 'join') {

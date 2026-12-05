@@ -136,12 +136,15 @@ describe('Party API', () => {
     expect(v.party!.members.every((m) => m.dateMode === 'blacklist')).toBe(true);
   });
 
-  it('creates a sample Party to try', async () => {
-    const { call } = await setup();
-    const s = await call('POST', 'parties/sample');
-    expect(s.status).toBe(201);
-    expect(s.body.view.party.options.length).toBe(0);
-    expect(s.body.view.isAdmin).toBe(true);
+  it('creates a sample Party only when run on the developer’s computer', async () => {
+    const { call, store } = await setup();
+    // The public site has no sample Party.
+    expect((await call('POST', 'parties/sample')).status).toBe(404);
+    const res = await handle(new Request('http://127.0.0.1:8788/api/parties/sample', { method: 'POST' }), store);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as any;
+    expect(body.view.party.options.length).toBe(0);
+    expect(body.view.isAdmin).toBe(true);
   });
 
   it('keeps the collector routes closed without the right secret', async () => {
