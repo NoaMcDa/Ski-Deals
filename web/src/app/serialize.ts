@@ -5,7 +5,6 @@ import {
   Party, priceRange,
   type DateMode, type IsoDate, type PartySettings, type TripOption, type Vote,
 } from '../lib';
-import { dealsForParty, inRanges, toOption } from './deals';
 
 export interface StoredMember {
   id: string;
@@ -85,7 +84,7 @@ export function sampleParty(id: string = SAMPLE_ID, createdAt = '2026-12-01T10:0
     tripNights: 7,
     departureAirport: 'TLV',
     priceRanges: [priceRange(4000, 6000), priceRange(6000, 8000), priceRange(8000, 10000), priceRange(10000, 12000)],
-    packageSuppliers: ['skideal', 'pingwin', 'issta', 'clubmed', 'snowtrex', 'sunweb', 'esquiades', 'ucpa'],
+    packageSuppliers: ['skideal', 'issta', 'clubmed', 'sunweb', 'ucpa', 'travelski'],
     includeSelfAssembled: true,
     destinationCountries: ['France', 'Italy', 'Austria'],
     skiInSkiOut: true,
@@ -93,33 +92,17 @@ export function sampleParty(id: string = SAMPLE_ID, createdAt = '2026-12-01T10:0
   for (const [id, name] of [['yoav', 'Yoav'], ['shira', 'Shira'], ['omer', 'Omer'], ['gal', 'Gal'], ['dana', 'Dana']] as const) {
     p.join(id, name);
   }
-  p.setDates('michal', 'whitelist', span(7, 21));
+  p.setDates('michal', 'whitelist', span(7, 20));
   p.setDates('yoav', 'blacklist', [...span(1, 4), ...span(24, 28)]);
-  p.setDates('shira', 'whitelist', span(14, 28));
+  // Shira is free from Saturday the 13th, so the group's only week is Saturday 13 to Saturday 20: the usual changeover day.
+  p.setDates('shira', 'whitelist', span(13, 28));
   p.setDates('omer', 'blacklist', span(1, 6));
   p.pickPriceRanges('michal', [1, 2]);
   p.pickPriceRanges('yoav', [0, 1]);
   p.pickPriceRanges('shira', [1]);
   p.pickPriceRanges('omer', [1, 2, 3]);
 
-  // The five cheapest deals in the shared budget become the options to vote on.
-  const shared = p.sharedPriceRanges();
-  const picks = dealsForParty(p).filter((d) => inRanges(d.total, shared));
-  const seen = new Set<string>();
-  for (const d of picks) {
-    if (seen.has(d.resort.id) || seen.size >= 5) continue;
-    seen.add(d.resort.id);
-    p.addOption('michal', toOption(d));
-  }
-  p.startVote('michal');
-  const ids = [...p.options.keys()];
-  const votes: Record<string, number[]> = { michal: [0, 2], yoav: [1, 2], shira: [1, 3], omer: [0, 3, 4] };
-  for (const [m, idx] of Object.entries(votes)) {
-    for (const i of idx) {
-      const oid = ids[i];
-      if (oid) p.vote(m, oid, 'yes');
-    }
-  }
+  // No trip options yet: the admin adds them from the live deals, then opens the vote.
   return serialize(id, createdAt, p);
 }
 

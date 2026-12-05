@@ -19,7 +19,7 @@ function settings(over: Partial<PartySettings> = {}): PartySettings {
     tripNights: 6,
     departureAirport: "tlv",
     priceRanges: [...RANGES],
-    packageSuppliers: ["skideal", "clubmed", "snowtrex"],
+    packageSuppliers: ["skideal", "clubmed", "sunweb"],
     includeSelfAssembled: true,
     destinationCountries: [],
     ...over,

@@ -1,0 +1,197 @@
+/**
+ * Live deals for a Party. Works out which searches the Party needs (one site, one resort,
+ * one week each), runs the ones that are missing or stale a few at a time, keeps every
+ * answer in a cache shared by all Parties, and builds the deals from what is cached.
+ *
+ * Searches run in small batches so one request stays well inside Cloudflare's limits; the
+ * browser keeps asking for the next batch until nothing is pending.
+ */
+import type { IsoDate, Party } from '../lib';
+import { candidateStarts, type Deal, type DealsView } from '../app/deals';
+import { RESORTS } from '../app/resorts';
+import { assembleDeals, type Batch, type SourceMeta } from './assemble';
+import { FALLBACK_RATES, fetchRates, type RatesInfo } from './sources/fx';
+import { RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceOffer } from './sources/types';
+
+export interface CacheRow {
+  key: string;
+  fetchedAt: string;
+  /** The offers a search returned, or the exchange rates for the "fx" row. */
+  data: unknown;
+  error: string | null;
+}
+
+export interface OfferCache {
+  getMany(keys: string[]): Promise<CacheRow[]>;
+  put(row: CacheRow): Promise<void>;
+}
+
+export interface DealDeps {
+  cache: OfferCache;
+  sources: readonly Source[];
+  ctx: SourceContext;
+  now?: () => Date;
+}
+
+interface Job {
+  key: string;
+  source: Source;
+  q: SearchQuery;
+}
+
+/** Prices are per person for two sharing, the way most sites quote them. */
+export const PEOPLE = 2;
+const FRESH_MS = 12 * 3600_000; // a good answer is reused for 12 hours
+const RETRY_MS = 20 * 60_000; // a failed search is tried again after 20 minutes
+const FX_KEY = 'fx';
+const BATCH = 8; // searches per request
+const JOB_TIMEOUT_MS = 45_000;
+
+function jobsFor(party: Party, sources: readonly Source[]): { jobs: Job[]; starts: IsoDate[] } {
+  const s = party.settings;
+  const starts = candidateStarts(party);
+  const resorts = RESORTS.filter((r) => !s.destinationCountries.length || s.destinationCountries.includes(r.country));
+  const group = Math.min(8, Math.max(PEOPLE, party.members.size));
+  const jobs = new Map<string, Job>();
+  for (const start of starts) {
+    for (const source of sources) {
+      if (source.supplierId ? !s.packageSuppliers.includes(source.supplierId) : false) continue;
+      const lodgingOnly = !source.supplierId && source.supplies.includes('lodging');
+      if (lodgingOnly && !s.includeSelfAssembled) continue;
+      const flightsOnly = source.supplies.length === 1 && source.supplies[0] === 'flight';
+      const transferOnly = source.supplies.length === 1 && source.supplies[0] === 'transfer';
+      for (const r of resorts) {
+        if (!source.resorts.includes(r.id)) continue;
+        // One flight search per airport serves every resort that airport feeds.
+        const place = flightsOnly ? `air:${RESORT_AIRPORT[r.id]}` : r.id;
+        // A transfer is a whole vehicle, so it is priced for the group that will share it.
+        const adults = transferOnly ? group : PEOPLE;
+        const key = [source.id, place, start, s.tripNights, adults, s.departureAirport].join('|');
+        if (!jobs.has(key)) {
+          jobs.set(key, { key, source, q: { resortId: r.id, start, nights: s.tripNights, adults, from: s.departureAirport } });
+        }
+      }
+    }
+  }
+  return { jobs: [...jobs.values()], starts };
+}
+
+type State = 'done' | 'failed' | 'pending';
+
+function stateOf(row: CacheRow | undefined, now: number): State {
+  if (!row) return 'pending';
+  const age = now - Date.parse(row.fetchedAt);
+  if (row.error) return age < RETRY_MS ? 'failed' : 'pending';
+  return age < FRESH_MS ? 'done' : 'pending';
+}
+
+async function rows(cache: OfferCache, keys: string[]): Promise<Map<string, CacheRow>> {
+  return new Map((await cache.getMany(keys)).map((r) => [r.key, r]));
+}
+
+function ratesFrom(row: CacheRow | undefined): RatesInfo {
+  const r = row && !row.error ? (row.data as RatesInfo | null) : null;
+  return r?.perUnit?.EUR ? r : FALLBACK_RATES;
+}
+
+/** The Party's deals from what is cached now, and how much of the search is still to run. */
+export async function dealsView(party: Party, deps: DealDeps): Promise<DealsView> {
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const { jobs, starts } = jobsFor(party, deps.sources);
+  const cached = await rows(deps.cache, [FX_KEY, ...jobs.map((j) => j.key)]);
+  const rates = ratesFrom(cached.get(FX_KEY));
+
+  const batches: Batch[] = [];
+  const perSource = new Map<string, DealsView['sources'][number]>();
+  const count = { total: jobs.length, done: 0, failed: 0, pending: 0 };
+  let newest: string | null = null;
+  for (const j of jobs) {
+    const row = cached.get(j.key);
+    const st = stateOf(row, now);
+    count[st]++;
+    const src = perSource.get(j.source.id) ?? { id: j.source.id, name: j.source.name, done: 0, failed: 0, pending: 0, offers: 0, lastError: null };
+    src[st]++;
+    // A stale answer is still shown while its replacement is fetched.
+    if (row && !row.error && Array.isArray(row.data)) {
+      const offers = row.data as SourceOffer[];
+      batches.push({ q: j.q, offers });
+      src.offers += offers.length;
+      if (!newest || row.fetchedAt > newest) newest = row.fetchedAt;
+    }
+    if (row?.error) src.lastError = row.error;
+    perSource.set(j.source.id, src);
+  }
+
+  const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
+    [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
+  return {
+    deals: assembleDeals(party.settings, starts, batches, rates.perUnit, meta),
+    jobs: count,
+    sources: [...perSource.values()],
+    rates: { date: rates.date, perUnit: rates.perUnit, fallback: rates.fallback },
+    people: PEOPLE,
+    group: Math.min(8, Math.max(PEOPLE, party.members.size)),
+    fetchedAt: newest,
+  };
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('took too long')), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+/** Runs the next few missing or stale searches for the Party and stores their answers. */
+export async function refreshDeals(party: Party, deps: DealDeps): Promise<DealsView> {
+  const nowDate = deps.now?.() ?? new Date();
+  const now = nowDate.getTime();
+  const { jobs } = jobsFor(party, deps.sources);
+  const cached = await rows(deps.cache, [FX_KEY, ...jobs.map((j) => j.key)]);
+
+  if (stateOf(cached.get(FX_KEY), now) === 'pending') {
+    try {
+      await deps.cache.put({ key: FX_KEY, fetchedAt: nowDate.toISOString(), data: await fetchRates(deps.ctx), error: null });
+    } catch (e) {
+      await deps.cache.put({ key: FX_KEY, fetchedAt: nowDate.toISOString(), data: null, error: e instanceof Error ? e.message : 'failed' });
+    }
+  }
+
+  // At most one search per site in a batch, so no site gets parallel requests from us.
+  const picked: Job[] = [];
+  const busy = new Set<string>();
+  for (const j of jobs) {
+    if (picked.length >= BATCH) break;
+    if (busy.has(j.source.id) || stateOf(cached.get(j.key), now) !== 'pending') continue;
+    busy.add(j.source.id);
+    picked.push(j);
+  }
+
+  const stamp = () => (deps.now?.() ?? new Date()).toISOString();
+  await Promise.all(picked.map(async (j) => {
+    let row: CacheRow;
+    try {
+      const offers = await withTimeout(j.source.search(j.q, deps.ctx), JOB_TIMEOUT_MS);
+      row = { key: j.key, fetchedAt: stamp(), data: offers, error: null };
+    } catch (e) {
+      row = { key: j.key, fetchedAt: stamp(), data: null, error: (e instanceof Error ? e.message : 'failed').slice(0, 200) };
+    }
+    await deps.cache.put(row);
+  }));
+  return dealsView(party, deps);
+}
+
+export async function findDeal(party: Party, dealId: string, deps: DealDeps): Promise<Deal | null> {
+  return (await dealsView(party, deps)).deals.find((d) => d.id === dealId) ?? null;
+}
+
+/** A cache kept in memory, for tests and local experiments. */
+export class MemoryCache implements OfferCache {
+  rows = new Map<string, CacheRow>();
+  async getMany(keys: string[]) {
+    return keys.map((k) => this.rows.get(k)).filter((r): r is CacheRow => !!r);
+  }
+  async put(row: CacheRow) {
+    this.rows.set(row.key, JSON.parse(JSON.stringify(row)) as CacheRow);
+  }
+}

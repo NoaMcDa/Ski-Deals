@@ -1,7 +1,7 @@
 import { useParams } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Action } from '../server/api';
-import { act as send, ApiError, partyOf, useAppState } from './store';
+import { act as send, ApiError, loadDeals, partyOf, useAppState } from './store';
 
 /**
  * The Party in the URL as this browser's member sees it, and a safe way to change it.
@@ -36,4 +36,14 @@ export function useParty() {
   }
 
   return { id, view, party, me, isAdmin, act, busy, error, setError, compare: state.compare[id] ?? [] };
+}
+
+/** The Party's live deals. Loads them on first use; with `search`, also runs any searches still pending. */
+export function useDeals(search = false) {
+  const { id = '' } = useParams();
+  const state = useAppState();
+  useEffect(() => {
+    if (id) void loadDeals(id, search);
+  }, [id, search]);
+  return { view: state.deals[id], error: state.dealErrors[id] ?? null, reload: () => loadDeals(id, true) };
 }

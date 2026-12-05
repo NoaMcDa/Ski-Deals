@@ -1,14 +1,16 @@
 import { Link } from 'react-router-dom';
 import { ils, span, long } from '../app/format';
-import { bookingsText, findDeal, liftText, PARTS, type Deal } from '../app/deals';
+import { bookingsText, liftText, PARTS, type Deal } from '../app/deals';
 import { toggleCompare } from '../app/store';
-import { useParty } from '../app/useParty';
+import { useDeals, useParty } from '../app/useParty';
 
 export default function Compare() {
   const { id, party, compare } = useParty();
-  const deals = compare.map((d) => findDeal(party, d)).filter((d): d is Deal => d !== null);
+  const { view } = useDeals();
+  const deals = compare.map((d) => view?.deals.find((x) => x.id === d)).filter((d): d is Deal => !!d);
   const s = party.settings;
 
+  if (!view) return <main className="page"><p className="help" role="status">Loading the deals…</p></main>;
   if (deals.length === 0) {
     return (
       <main className="page">
@@ -20,7 +22,7 @@ export default function Compare() {
   }
 
   const minTotal = Math.min(...deals.map((d) => d.total));
-  const minLift = Math.min(...deals.map((d) => d.offer.liftM));
+  const minLift = Math.min(...deals.map((d) => d.offer.liftM ?? Infinity));
   const cancel = (d: Deal) => d.offer.cancelDays ?? -1;
   const bestCancel = Math.max(...deals.map(cancel));
   const minBookings = Math.min(...deals.map((d) => d.bookings));
@@ -35,7 +37,7 @@ export default function Compare() {
         </div>
         <div className="legend" style={{ fontSize: 13 }}>
           <span><span className="swatch" style={{ background: '#E2F0E8', border: '1px solid #1B6B45', width: 12, height: 12 }} />Best in the row</span>
-          <span><span className="swatch" style={{ background: '#FBEFE4', width: 12, height: 12 }} />Add-on, estimated</span>
+          <span><span className="swatch" style={{ background: '#FBEFE4', width: 12, height: 12 }} />Add-on, not in the package</span>
         </div>
       </div>
       <div className="table-wrap">
@@ -75,14 +77,14 @@ export default function Compare() {
                   const p = d.parts[i]!;
                   if (p.included) return <td key={d.id} className="inc">Included</td>;
                   if (!d.isPackage) return <td key={d.id}>{ils(p.price)} · {p.source}</td>;
-                  return <td key={d.id} className="addon">+{ils(p.price)} add-on</td>;
+                  return <td key={d.id} className="addon">+{ils(p.price)} · {p.source}</td>;
                 })}
               </tr>
             ))}
             <tr className="section"><th scope="row" colSpan={deals.length + 1}>Beyond price</th></tr>
             <tr>
               <th scope="row">Distance to lift</th>
-              {deals.map((d) => <td key={d.id} className={best(d.offer.liftM === minLift)}>{d.offer.liftM === 0 ? liftText(d) : `${d.offer.liftM} m`}</td>)}
+              {deals.map((d) => <td key={d.id} className={best(d.offer.liftM !== null && d.offer.liftM === minLift)}>{d.offer.liftM === null ? 'Not stated' : d.offer.liftM === 0 ? liftText(d) : `${d.offer.liftM} m`}</td>)}
             </tr>
             <tr>
               <th scope="row">Cancellation</th>
@@ -107,7 +109,7 @@ export default function Compare() {
           </tbody>
         </table>
       </div>
-      <p className="small muted">Sample data. Prices in shekels for the same dates, searched {long(new Date().toISOString().slice(0, 10))}. Booking links come with the live search.</p>
+      <p className="small muted">Live prices in shekels per person for {view.people} sharing, converted at the rates of {long(view.rates.date)}. “Estimate” means no site gave a price for that part.</p>
       <Link className="btn" to={`/p/${id}/deals`} style={{ alignSelf: 'flex-start' }}>Back to the deals</Link>
     </main>
   );

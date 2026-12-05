@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Party, PartySettings } from '../lib';
 import type { Action, PartyView } from '../server/api';
+import type { DealsView } from './deals';
 import { deserialize } from './serialize';
 
 export interface Access {
@@ -23,6 +24,10 @@ interface Local {
 
 interface State extends Local {
   views: Record<string, PartyView>;
+  /** Party id -> its live deals and how far the search has got. */
+  deals: Record<string, DealsView>;
+  /** Party id -> why its deals could not be loaded. */
+  dealErrors: Record<string, string>;
   /** Party id -> why it could not be loaded. */
   errors: Record<string, { status: number; message: string }>;
 }
@@ -48,7 +53,7 @@ function loadLocal(): Local {
   return { version: 2, keys: {}, compare: {} };
 }
 
-let state: State = { ...loadLocal(), views: {}, errors: {} };
+let state: State = { ...loadLocal(), views: {}, errors: {}, deals: {}, dealErrors: {} };
 const listeners = new Set<() => void>();
 
 function commit(next: State) {
@@ -171,3 +176,43 @@ export function toggleCompare(partyId: string, dealId: string): boolean {
   commit({ ...state, compare: { ...state.compare, [partyId]: next } });
   return true;
 }
+
+// ----- live deals -----
+
+function setDeals(id: string, view: DealsView) {
+  const dealErrors = { ...state.dealErrors };
+  delete dealErrors[id];
+  commit({ ...state, deals: { ...state.deals, [id]: view }, dealErrors });
+}
+
+const searching = new Set<string>();
+/** The most batches one visit asks for, so a site that keeps failing can't loop forever. */
+const MAX_ROUNDS = 80;
+
+/**
+ * Loads the Party's deals, then keeps asking the server to run the next few searches until
+ * none are pending. Safe to call often: one search loop runs per Party at a time.
+ */
+export async function loadDeals(id: string, search = true): Promise<void> {
+  const path = `parties/${encodeURIComponent(id)}/deals`;
+  const key = state.keys[id]?.key;
+  try {
+    let view = await api<DealsView>(path, { key });
+    setDeals(id, view);
+    if (!search || searching.has(id)) return;
+    searching.add(id);
+    try {
+      for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0; round++) {
+        view = await api<DealsView>(`${path}/refresh`, { method: 'POST', key });
+        setDeals(id, view);
+      }
+    } finally {
+      searching.delete(id);
+    }
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    commit({ ...state, dealErrors: { ...state.dealErrors, [id]: e.message } });
+  }
+}
+
+export const isSearching = (id: string) => searching.has(id);

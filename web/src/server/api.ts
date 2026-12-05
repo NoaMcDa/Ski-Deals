@@ -8,7 +8,8 @@
  * of each key. People who join wait as pending until the admin approves them.
  */
 import { Party, PartyError, type DateMode, type IsoDate, type PartySettings } from '../lib';
-import { findDeal, toOption } from '../app/deals';
+import { toOption } from '../app/deals';
+import { dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
 import { deserialize, sampleParty, serialize, type StoredParty } from '../app/serialize';
 
 export interface PendingMember {
@@ -219,7 +220,7 @@ export async function joinParty(store: PartyStore, id: string, rawName: unknown)
   return { id, memberId, key, view: await viewFor(row, key) };
 }
 
-export async function applyAction(store: PartyStore, id: string, key: string | null, action: Action): Promise<PartyView> {
+export async function applyAction(store: PartyStore, id: string, key: string | null, action: Action, deals?: DealDeps): Promise<PartyView> {
   const row = await change(store, id, async (r) => {
     const me = await whoIs(r, key);
     if (!me) throw new HttpError(403, 'Open this Party from your own invite link');
@@ -241,8 +242,9 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
         p.pickPriceRanges(actor, asNumbers(action.picks));
         break;
       case 'addOption': {
-        const deal = findDeal(p, String(action.dealId));
-        if (!deal) throw new PartyError('No such deal');
+        if (!deals) throw new HttpError(503, 'Deals are not set up on this server');
+        const deal = await findDeal(p, String(action.dealId), deals);
+        if (!deal) throw new PartyError('That deal is no longer on offer. Refresh the deals.');
         p.addOption(actor, toOption(deal));
         break;
       }
@@ -324,8 +326,20 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
   throw new HttpError(400, 'Send JSON');
 }
 
-/** Routes /api/... requests. The caller passes the storage, so this runs anywhere. */
-export async function handle(req: Request, store: PartyStore): Promise<Response> {
+/** The Party as an approved member sees it, or a 403. */
+async function partyForMember(store: PartyStore, id: string, key: string | null) {
+  const row = await load(store, id);
+  const me = await whoIs(row, key);
+  if (!me) throw new HttpError(403, 'Open this Party from your own invite link');
+  if (me.status !== 'member') throw new HttpError(403, 'The admin hasn’t approved you yet');
+  return deserialize(row.party);
+}
+
+/**
+ * Routes /api/... requests. The caller passes the storage, so this runs anywhere.
+ * `deals` holds the price cache and the sites to search; without it the deal routes answer 503.
+ */
+export async function handle(req: Request, store: PartyStore, deals?: DealDeps): Promise<Response> {
   const url = new URL(req.url);
   const parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
   const key = req.headers.get('x-member-key');
@@ -345,7 +359,14 @@ export async function handle(req: Request, store: PartyStore): Promise<Response>
     }
     if (req.method === 'POST' && sub === 'actions') {
       const body = await readBody(req);
-      return json(200, await applyAction(store, id, key, body as unknown as Action));
+      return json(200, await applyAction(store, id, key, body as unknown as Action, deals));
+    }
+    if (sub === 'deals') {
+      if (!deals) throw new HttpError(503, 'Deals are not set up on this server');
+      const party = await partyForMember(store, id, key);
+      if (req.method === 'GET' && !parts[3]) return json(200, await dealsView(party, deals));
+      // Runs the next few searches. The browser calls this until nothing is pending.
+      if (req.method === 'POST' && parts[3] === 'refresh') return json(200, await refreshDeals(party, deals));
     }
     throw new HttpError(404, 'Not found');
   } catch (e) {

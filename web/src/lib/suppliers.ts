@@ -1,9 +1,8 @@
 /**
  * Package suppliers a Party admin can choose from.
  *
- * Taken from the project's list of booking sites (Israeli ski packages and
- * European lodging-plus-lift-pass packages). Sites were not re-checked when
- * this list was written.
+ * Only suppliers the app can search live are listed (see server/sources): Israeli ski
+ * packages with a flight from Tel Aviv, and European lodging-plus-lift-pass packages.
  */
 
 export type SupplierMarket = "israel" | "europe";
@@ -17,19 +16,12 @@ export interface Supplier {
 }
 
 export const PACKAGE_SUPPLIERS: readonly Supplier[] = [
-  { id: "skideal", name: "SkiDeal", website: "skideal.co.il", market: "israel" },
-  { id: "pingwin", name: "Pingwin", website: "pingwin.co.il", market: "israel" },
+  { id: "skideal", name: "Ski Deal", website: "skideal.co.il", market: "israel" },
   { id: "issta", name: "Issta Ski", website: "issta.co.il/ski", market: "israel" },
-  { id: "ophir", name: "Ophir Tours", website: "ophirtours.co.il/ski", market: "israel" },
-  { id: "eshet", name: "Eshet Tours", website: "eshet.com/ski", market: "israel" },
-  { id: "mona", name: "Mona Tours", website: "monatours.co.il/ski", market: "israel" },
   { id: "clubmed", name: "Club Med Israel", website: "clubmed.co.il", market: "israel" },
-  { id: "snowtrex", name: "SnowTrex", website: "snowtrex.co.uk", market: "europe" },
-  { id: "sunweb", name: "Sunweb", website: "sunweb.com", market: "europe" },
-  { id: "esquiades", name: "Esquiades", website: "esquiades.com", market: "europe" },
+  { id: "sunweb", name: "Sunweb", website: "sunweb.co.uk", market: "europe" },
   { id: "ucpa", name: "UCPA", website: "ucpa.com", market: "europe" },
-  { id: "skifrance", name: "Ski France", website: "skifrance.co.uk", market: "europe" },
-  { id: "pierrevacances", name: "Pierre & Vacances", website: "pierreetvacances.com", market: "europe" },
+  { id: "travelski", name: "Travelski", website: "uk.travelski.com", market: "europe" },
 ];
 
 export const SUPPLIERS_BY_ID: ReadonlyMap<string, Supplier> = new Map(

@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { addDays } from '../lib';
-import { ils, span } from '../app/format';
+import { ils, long, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
-import { bookingsText, candidateStarts, dealsForParty, inRanges, isSkiIn, liftText } from '../app/deals';
+import { bookingsText, candidateStarts, inRanges, isSkiIn, liftText } from '../app/deals';
 import { toggleCompare } from '../app/store';
-import { useParty } from '../app/useParty';
+import { useDeals, useParty } from '../app/useParty';
 
 type Filter = 'all' | 'package' | 'self-assembled' | 'ski-in';
 
@@ -17,7 +17,10 @@ export default function Deals() {
   const [filter, setFilter] = useState<Filter>('all');
   const shared = party.sharedPriceRanges();
   const [budgetOnly, setBudgetOnly] = useState(shared.length > 0);
-  const all = useMemo(() => dealsForParty(party), [party]);
+  const { view, error: dealsError, reload } = useDeals(true);
+  const all = view?.deals ?? [];
+  const jobs = view?.jobs;
+  const failing = view?.sources.filter((x) => x.failed > 0) ?? [];
   const shown = all.filter((d) =>
     (start === 'all' || d.start === start) &&
     (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter)) &&
@@ -58,9 +61,31 @@ export default function Deals() {
           Only deals in the shared budget
         </label>
       )}
-      <p className="small muted">Every price is the full trip per person: flight, lodging, transfer, lift pass, gear and food. Anything a package leaves out is estimated and marked as an add-on. Sample deals, not a live search.</p>
+      <p className="small muted">
+        Every price is the full trip per person, for {view?.people ?? 2} sharing: flight, lodging, transfer, lift pass, gear and food.
+        The transfer is a private vehicle shared by the group of {view?.group ?? 2}.
+        Prices come live from each site and are converted to shekels{view ? ` at the rates of ${long(view.rates.date)}` : ''}. Anything a package leaves out is added from another site; “est.” marks a rule-of-thumb figure where no site gave a price.
+      </p>
+      {dealsError && <div className="error" role="alert">{dealsError} <button className="btn ghost" onClick={() => void reload()}>Try again</button></div>}
+      {!view && !dealsError && <p className="help" role="status">Loading the deals…</p>}
+      {jobs && jobs.pending > 0 && (
+        <div className="search-status" role="status">
+          <div className="between"><span>Searching the sites: {jobs.done + jobs.failed} of {jobs.total} searches done</span><span>{all.length} deals so far</span></div>
+          <div className="search-bar"><i style={{ width: `${Math.round(((jobs.done + jobs.failed) / Math.max(1, jobs.total)) * 100)}%` }} /></div>
+        </div>
+      )}
+      {jobs && jobs.pending === 0 && (
+        <p className="small muted" role="status">
+          Searched {view!.sources.length} sites{view!.fetchedAt ? `, last at ${new Date(view!.fetchedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : ''}.
+          {failing.length > 0 && ` No answer from ${failing.map((x) => x.name).join(', ')}; they are tried again in 20 minutes.`}
+        </p>
+      )}
       {error && <div className="error" role="alert">{error}</div>}
-      {shown.length === 0 && <p className="help">Nothing matches. Try another filter{budgetOnly ? ' or show deals outside the budget' : ''}.</p>}
+      {view && shown.length === 0 && (
+        <p className="help">{all.length === 0
+          ? (jobs && jobs.pending > 0 ? 'No deals yet. They appear here as each site answers.' : 'No site has a trip on sale for these dates and destinations.')
+          : `Nothing matches. Try another filter${budgetOnly ? ' or show deals outside the budget' : ''}.`}</p>
+      )}
 
       {shown.map((d) => {
         const inCompare = compare.includes(d.id);
@@ -86,16 +111,18 @@ export default function Deals() {
             </div>
             <div className="parts">
               {d.parts.map((p) => (
-                <div key={p.label} className={`part ${p.included ? 'in' : d.isPackage ? 'add' : ''}`}>
+                <div key={p.label} className={`part ${p.included ? 'in' : d.isPackage ? 'add' : ''}`} title={p.title}>
                   <span className="k">{p.label}</span>
-                  <span className="v">{p.included ? 'Included' : `${d.isPackage ? '+' : ''}${ils(p.price)}`}</span>
+                  <span className="v">{p.included ? 'Included' : `${d.isPackage ? '+' : ''}${ils(p.price)}${p.estimate ? ' est.' : ''}`}</span>
+                  {!p.included && <span className="src">{p.source}</span>}
                 </div>
               ))}
             </div>
             <div className="facts">
               <span>{liftText(d)}</span>
               <span>{d.offer.cancelText}</span>
-              <span>{bookingsText(d)}{d.website ? ` · ${d.website}` : ''}</span>
+              <span>{bookingsText(d)} · <a href={d.offer.url} target="_blank" rel="noopener noreferrer">See it on {d.website ?? 'the site'}</a></span>
+              {d.offer.note && <span className="muted">{d.offer.note}</span>}
             </div>
             <div className="grid2" style={{ gap: 8 }}>
               <button className={`btn ${inCompare ? 'on' : 'ghost'}`} aria-pressed={inCompare}
