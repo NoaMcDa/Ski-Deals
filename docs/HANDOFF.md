@@ -2,7 +2,7 @@
 
 Everything decided and designed so far for the vacation project, for whoever picks it up next.
 
-Status: 5 December 2026. Nothing is built yet. The repository holds only the README, `CODEOWNERS` and this document. All work so far is research and design mockups.
+Status: 5 December 2026. A first web app is built in `web/`: the Party flow, the vote, the deal finder with comparison and ordering, and a shared API made to run on Cloudflare. Deals are still sample data, and nothing is deployed yet. See "What is built" below.
 
 ## What the project is
 
@@ -98,10 +98,24 @@ These were put to the owner as questions and are still open:
 | Topic | Assumed in the mockup | Alternative |
 |---|---|---|
 | Budget privacy | Only the admin sees each member's range. Others see the shared range | Everyone sees everything |
-| Joining | By invite link | A sign-in screen (Google, phone, email) |
+| Joining | Decided: by secret invite link, admin approves each member | — |
 | Availability input | Marking days in a calendar, inside a window the admin sets | Free date ranges |
 | After locking | Search for deals inside the shared dates and budget | Stop at the coordination result |
 | No overlap | Not designed | Show the option that fits most members |
+
+## What is built
+
+As of 5 December 2026, in `web/` (see the README for how to run and deploy it):
+
+- **Stack.** React and TypeScript with Vite. The Party rules live in `web/src/lib` and run in both the browser and the server, so the two can't disagree.
+- **Hosting.** Made for Cloudflare: the pages on Cloudflare Pages, the API as a Pages Function (`web/functions/api/[[path]].ts`, calling `web/src/server/api.ts`), and Parties stored in Cloudflare D1. Locally, `npm run dev` runs everything with a local D1 and no account. Not deployed yet; that needs the owner's Cloudflare login.
+- **Joining.** No sign-in. The invite link holds a long random secret. Each person who creates or joins a Party gets a private key kept in their browser (the server stores only its hash). Whoever opens the link asks to join, and the admin approves or declines each request before that person sees the Party. The admin can also remove members.
+- **Party screens.** Create or edit a Party (title, description, date window, trip length, destination countries, a ski-in/ski-out preference that defaults to yes, departure airport, package suppliers, budget ranges), fill in your dates and budget, the admin overview with join requests, and the vote.
+- **Deal finder.** Cards for packages and self-assembled trips on the six-component basket, with filters, the three badges, and a side-by-side comparison of up to three deals. Deals come from a fixed catalog of sample offers (`web/src/app/deals.ts`), for the dates that fit the group.
+- **Ordering.** Each deal has order links; the app doesn't take payment. A package gets one link to the supplier, plus a link for each add-on it leaves out (flight, transfer, gear). A self-assembled trip gets a link for each part: Google Flights and Booking.com open with the dates, resort and group size filled in, the transfer goes to Alps2Alps, the lift pass to the resort's site, and gear to Skiset. Food has no link, only an estimate.
+- **Language.** The app is in English, following the English versions of the mockups.
+
+Known gaps: every approved member's browser receives everyone's budget picks (the screens show them only to the admin and the member), comparison picks stay in each browser, and the sample deal prices are made up.
 
 ## Look and feel
 
@@ -118,17 +132,21 @@ Both canvases share one look. Reuse it unless the owner asks otherwise.
 - The rule is not enforced on repository admins, on purpose: GitHub does not let an author approve their own pull request, so enforcing it would block the owner's own pull requests. She can turn enforcement on if a second approver joins.
 - One collaborator has been invited with write access. The invitation was pending on 5 December 2026.
 
+## Decided
+
+- Stack: a TypeScript web app (React, Vite), hosted on Cloudflare (Pages, Pages Functions, D1).
+- Joining: a secret invite link is enough, with no accounts. The admin approves each new member.
+- The first deliverable is the web app with the Party flow and the deal finder.
+
 ## Not decided yet
 
-- Tech stack and where the app runs. Nothing has been chosen.
-- Whether deals arrive by scraping, partner feeds or manual entry. The owner has an existing private script that reads live flight prices from Google Flights with a headless browser; that approach worked there and could be reused for the flight component.
-- Whether the first deliverable is the daily email, the web app, or the Party flow.
+- How deals arrive. A study of 36 sites (SCRAPING.md, shared in the project) found most answer plain web requests, so a scheduled Cloudflare job could collect them into D1. WeSki, Ophir Tours and Booking.com need a real browser, Booking.com's terms ban scraping, and Expedia and Skyscanner offer partner APIs only. The owner also has a private script that reads Google Flights prices with a headless browser.
 - How component prices that a package leaves out (gear, food) are estimated.
 - The open Party questions in the table above.
 
 ## Suggested next steps
 
-1. Get the owner's answers to the open Party questions.
-2. Choose the first deliverable and the stack.
-3. Define the deal data model around the six-component basket, since every design depends on it.
-4. Build one real data source end to end (for example flights plus one package site) before adding more.
+1. Deploy to Cloudflare once the owner approves (steps in the README).
+2. Get the owner's answers to the open Party questions above.
+3. Replace the sample deals with one real data source end to end (for example Club Med or Ski Deal, which answer plain requests, plus flights), then add more.
+4. Keep budget picks on the server so only the admin and the member receive them.
