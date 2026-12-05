@@ -4,6 +4,7 @@ import { addDays, isComplete, rangeLabel } from '../lib';
 import { dayOfMonth, ils, ilsK, long, runsText, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import { useParty } from '../app/useParty';
+import { SnowBurst, useJustClosed } from '../app/Motion';
 import { monthsOf, WEEKDAYS } from './Member';
 
 /** The member's own dates and budget on the Overview: a summary that opens into the editor in place. */
@@ -29,6 +30,9 @@ export default function Manage({ group = false }: { group?: boolean }) {
   const options = [...party.options.values()].sort((a, b) => a.pricePerPersonIls - b.pricePerPersonIls);
   const shortlist = party.shortlist(3);
   const totalVotes = members.reduce((n, m) => n + m.votes.size, 0);
+  // Closing the vote here shows the winning option once, with a burst of snow; a later visit doesn't replay it.
+  const justClosed = useJustClosed(party.votingOpen);
+  const won = justClosed ? party.shortlist(1).entries[0] : undefined;
 
   async function copy() {
     try {
@@ -241,6 +245,14 @@ export default function Manage({ group = false }: { group?: boolean }) {
         <Link viewTransition className="btn" to={`/p/${id}/deals`}>{isAdmin ? 'Find deals to add' : 'See the deals'}</Link>
       </section>
 
+      {justClosed && <SnowBurst />}
+      {won && (
+        <section className="card won" role="status" style={{ gap: 4 }}>
+          <div className="eyebrow">The vote is closed. The group picked</div>
+          <h2>{won.option.resort} · {span(won.option.start, addDays(won.option.start, won.option.nights))}</h2>
+          <span className="small muted">{won.option.title} · {ils(won.option.pricePerPersonIls)} · {won.votes.yes} {won.votes.yes === 1 ? 'vote' : 'votes'}</span>
+        </section>
+      )}
       {isAdmin && pending.length > 0 && !party.votingOpen && (
         <p className="help">Still waiting for {pending.map((m) => m.name).join(', ')}. Send them the invite link.</p>
       )}

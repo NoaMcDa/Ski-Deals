@@ -8,6 +8,7 @@ import {
   type Deal, type DealSort, type DealsView, type PartLabel, type Stay,
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
+import { LiftLoader, SkiProgress, useArrivals } from '../app/Motion';
 import { toggleCompare, useAppState } from '../app/store';
 import { useDeals, useParty } from '../app/useParty';
 
@@ -166,8 +167,10 @@ interface Layout { compact: boolean; resorts: boolean; buildings: boolean }
 const addedText = (d: Deal) => d.parts.filter((p) => !p.included).map((p) => `${p.label.toLowerCase()} ${ils(p.price)}${p.estimate ? ' est.' : ''}`).join(', ');
 
 /** One building from one site: its rooms and boards are choices inside one card. */
-function BuildingCard({ stays, index, rates, compact }: { stays: Stay[]; index: number; rates: Record<string, number>; compact: boolean }) {
+function BuildingCard({ stays, arrive, rates, compact }: { stays: Stay[]; arrive: number | null; rates: Record<string, number>; compact: boolean }) {
   const [room, setRoom] = useState(0);
+  // Fixed when the card first mounts; cleared once it has risen in, so changing room doesn't replay it.
+  const [rise, setRise] = useState(arrive);
   const stay = stays[Math.min(room, stays.length - 1)]!;
   const low = (x: Stay) => Math.min(...x.options.map((d) => d.total));
   const rooms = stays.length > 1 && (
@@ -183,7 +186,7 @@ function BuildingCard({ stays, index, rates, compact }: { stays: Stay[]; index: 
       </div>
     </div>
   );
-  return <StayCard key={stay.key} stay={stay} index={index} rates={rates} compact={compact} rooms={rooms} />;
+  return <StayCard key={stay.key} stay={stay} arrive={rise} onArrived={() => setRise(null)} rates={rates} compact={compact} rooms={rooms} />;
 }
 
 /** Hands a text file to the browser to save. */
@@ -198,7 +201,9 @@ function saveText(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function StayCard({ stay, index, rates, compact = false, rooms }: { stay: Stay; index: number; rates: Record<string, number>; compact?: boolean; rooms?: ReactNode }) {
+function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
+  stay: Stay; arrive: number | null; onArrived: () => void; rates: Record<string, number>; compact?: boolean; rooms?: ReactNode;
+}) {
   const { id, party, isAdmin, act, busy, setError, compare } = useParty();
   const view = useAppState().deals[id];
   const [picked, setPicked] = useState<string | null>(null);
@@ -207,7 +212,8 @@ function StayCard({ stay, index, rates, compact = false, rooms }: { stay: Stay; 
   const inCompare = compare.includes(d.id);
   const inVote = party.options.has(d.id);
   return (
-    <article className="card deal" style={{ '--i': Math.min(index, 8) } as CSSProperties}>
+    <article className={`card deal ${arrive === null ? '' : 'arrive'}`} style={arrive === null ? undefined : { '--i': arrive } as CSSProperties}
+      onAnimationEnd={(e) => { if (e.target === e.currentTarget) onArrived(); }}>
       {d.offer.image && (
         <img className="deal-photo" src={d.offer.image} alt={`${d.offer.title}, photo from ${d.website}`} loading="lazy" decoding="async"
           referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
@@ -338,6 +344,7 @@ export default function Deals() {
   const withOffers = view?.sources.filter((x) => x.offers > 0).length ?? 0;
   const rates = view?.rates.perUnit ?? {};
   const more = cards.length - limit;
+  const arrival = useArrivals();
 
   return (
     <main className="page deals">
@@ -384,11 +391,11 @@ export default function Deals() {
           </label>
         </div>
         {dealsError && <div className="error" role="alert">{dealsError} <button className="btn ghost" onClick={() => void reload()}>Try again</button></div>}
-        {!view && !dealsError && <p className="help" role="status">Loading the deals…</p>}
+        {!view && !dealsError && <LiftLoader text="Loading the deals…" />}
         {jobs && jobs.pending > 0 && (
           <div className="search-status" role="status">
             <div className="between"><span>Searching the sites: {jobs.done + jobs.failed} of {jobs.total} searches done</span><span>{all.length} deals so far</span></div>
-            <div className="search-bar"><i style={{ width: `${Math.round(((jobs.done + jobs.failed) / Math.max(1, jobs.total)) * 100)}%` }} /></div>
+            <SkiProgress share={(jobs.done + jobs.failed) / Math.max(1, jobs.total)} />
             <span className="small muted">Saturday starts are searched first, then the other days. New deals are added to the list every few seconds.</span>
           </div>
         )}
@@ -422,7 +429,7 @@ export default function Deals() {
       </div>
 
       <div className="deal-grid">
-        {cards.slice(0, limit).map(([k, group], i) => <BuildingCard key={k} stays={group} index={i % PAGE} rates={rates} compact={layout.compact} />)}
+        {cards.slice(0, limit).map(([k, group]) => <BuildingCard key={k} stays={group} arrive={arrival(k)} rates={rates} compact={layout.compact} />)}
       </div>
       {more > 0 && (
         <button type="button" className="btn big" onClick={() => setLimit(limit + PAGE)}>

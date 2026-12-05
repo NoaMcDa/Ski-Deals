@@ -6,6 +6,7 @@ import { fitFor } from '../app/fit';
 import { altitudeText, RESORTS_BY_NAME, slopesText, SNOW_LABELS } from '../app/resorts';
 import { useDeals, useParty } from '../app/useParty';
 import { Check, ResortArt } from '../app/ResortArt';
+import { press, SnowBurst, useJustClosed } from '../app/Motion';
 
 type Sort = 'votes' | 'price' | 'snow';
 
@@ -30,6 +31,9 @@ export default function VotePage() {
   };
   cards.sort((a, b) => key[sort](a) - key[sort](b) || a.o.pricePerPersonIls - b.o.pricePerPersonIls);
   const myCount = cards.filter((c) => c.mine).length;
+  // When the admin closes the vote while this page is open, the leading option lifts and snow falls once.
+  const justClosed = useJustClosed(party.votingOpen);
+  const winner = justClosed ? party.shortlist(1).entries[0]?.option.id : undefined;
 
   const toggle = (optionId: string, mine: boolean) =>
     act(mine ? { type: 'unvote', optionId } : { type: 'vote', optionId });
@@ -47,6 +51,7 @@ export default function VotePage() {
         <div className="notice">The vote hasn’t started yet. The admin starts it from the Overview once everyone has filled in.</div>
       )}
       {error && <div className="error" role="alert">{error}</div>}
+      {justClosed && <SnowBurst />}
 
       <div className="wrap" role="group" aria-label="Sort options">
         {([['votes', 'Most votes'], ['price', 'Cheapest'], ['snow', 'Best snow']] as const).map(([k, label]) => (
@@ -60,7 +65,7 @@ export default function VotePage() {
         const allCan = fit.counted > 0 && fit.canGo === fit.counted;
         const allBudget = fit.counted > 0 && fit.budgetOk === fit.counted;
         return (
-          <article key={o.id} className={`card ${mine ? 'selected' : ''}`} style={{ overflow: 'hidden' }}>
+          <article key={o.id} className={`card ${mine ? 'selected' : ''} ${o.id === winner ? 'won' : ''}`} style={{ overflow: 'hidden' }}>
             <ResortArt color={resort?.color ?? '#3F6E9C'} name={o.resort} />
             <div className="between" style={{ alignItems: 'flex-start' }}>
               <div className="stack-4" style={{ gap: 2, minWidth: 0 }}>
@@ -103,7 +108,7 @@ export default function VotePage() {
               <span className="help" style={{ flex: 1, paddingLeft: 6 }}>
                 {voters.length === 0 ? 'No votes yet' : `${voters.length} ${voters.length === 1 ? 'vote' : 'votes'}`}
               </span>
-              <button className={`btn ${mine ? 'on' : ''}`} aria-pressed={mine} disabled={!party.votingOpen} onClick={() => toggle(o.id, mine)}>
+              <button className={`btn ${mine ? 'on' : ''}`} aria-pressed={mine} disabled={!party.votingOpen} onClick={(e) => { press(e); void toggle(o.id, mine); }}>
                 {mine && <Check />}{mine ? 'Voted' : 'Vote'}
               </button>
             </div>

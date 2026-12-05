@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Navigate, NavLink, Outlet, useParams, Link, type RouteObject } from 'react-router-dom';
 import { loadParty, useAppState } from './app/store';
 import { Icon } from './app/ResortArt';
+import { LiftLoader } from './app/Motion';
 import Home from './pages/Home';
 import PartyForm from './pages/PartyForm';
 import Manage from './pages/Manage';
@@ -72,7 +73,7 @@ function PartyRoute({ children }: { children: React.ReactNode }) {
     );
   }
   if (!view) {
-    return <main className="page"><p className="help" role="status">Loading the Party…</p></main>;
+    return <main className="page"><LiftLoader text="Loading the Party…" /></main>;
   }
   if (!view.me) return <Join view={view} declined={!!state.keys[id]} />;
   if (view.me.status === 'pending') return <Waiting view={view} />;

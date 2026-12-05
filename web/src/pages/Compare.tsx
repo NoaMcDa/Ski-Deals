@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { ils, span, long } from '../app/format';
 import { airlineOf, bookingList, bookingsText, includedText, liftText, PARTS, quoteText, type Deal } from '../app/deals';
 import { Icon } from '../app/ResortArt';
+import { LiftLoader } from '../app/Motion';
 import { toggleCompare } from '../app/store';
 import { useDeals, useParty } from '../app/useParty';
 
@@ -11,7 +12,7 @@ export default function Compare() {
   const deals = compare.map((d) => view?.deals.find((x) => x.id === d)).filter((d): d is Deal => !!d);
   const s = party.settings;
 
-  if (!view) return <main className="page"><p className="help" role="status">Loading the deals…</p></main>;
+  if (!view) return <main className="page"><LiftLoader text="Loading the deals…" /></main>;
   if (deals.length === 0) {
     return (
       <main className="page">
