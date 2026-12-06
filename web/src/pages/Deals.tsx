@@ -1,7 +1,7 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { addDays, isComplete } from '../lib';
-import { ils, long, span, weekdayMon0 } from '../app/format';
+import { addDays, isComplete, type Party } from '../lib';
+import { ils, long, short, span, weekdayMon0 } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
   airlineOf, bookingList, bookingsText, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
@@ -9,7 +9,7 @@ import {
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
 import { LiftLoader, SkiProgress, useArrivals } from '../app/Motion';
-import { toggleCompare, useAppState } from '../app/store';
+import { setWho, toggleCompare, useAppState } from '../app/store';
 import { useDeals, useParty } from '../app/useParty';
 
 type Filter = 'all' | 'package' | 'self-assembled' | 'ski-in';
@@ -123,7 +123,7 @@ function Fold({ on, children }: { on: boolean; children: ReactNode }) {
  * members can make and who would miss each, and lets the admin search only those dates.
  */
 function NoCommonDate() {
-  const { party, isAdmin, act, busy } = useParty();
+  const { scope: party, isAdmin, act, busy } = useParty();
   const s = party.settings;
   const best = party.bestStartDates();
   if (best.length === 0) return null;
@@ -150,6 +150,74 @@ function NoCommonDate() {
         </button>
       ) : <span className="small">The admin chooses which dates are searched.</span>}
     </div>
+  );
+}
+
+/**
+ * The admin's extra filters, closed until asked for. "Who is going" leaves members out: the deals
+ * are then searched for the dates the rest can all make and priced for that many. It applies on
+ * this browser only; the Party itself and what the other members see do not change.
+ */
+function MoreFilters({ id, party, who, onApply }: { id: string; party: Party; who: string[] | null; onApply: () => void }) {
+  const members = [...party.members.values()];
+  const done = members.filter(isComplete);
+  const everyone = done.map((m) => m.id);
+  const applied = who ?? everyone;
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(applied);
+  const appliedTag = applied.join(',');
+  useEffect(() => setDraft(appliedTag ? appliedTag.split(',') : []), [appliedTag]);
+  // With two people there is nobody to leave out.
+  if (done.length < 3) return null;
+
+  const n = draft.length;
+  const all = n === done.length;
+  const sub = party.only(draft);
+  const starts = sub.possibleStartDates();
+  const budget = sharedSpan(sub.sharedPriceRanges());
+  const whole = party.possibleStartDates().length;
+  const toggle = (m: string) => setDraft(everyone.filter((x) => (x === m ? !draft.includes(x) : draft.includes(x))));
+  const apply = (ids: string[] | null) => {
+    setWho(id, ids && ids.length < done.length ? ids : null);
+    setOpen(false);
+    onApply();
+  };
+  return (
+    <details className="sites more-filters" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <span>More filters</span>
+        {who && <span className="applied">{done.filter((m) => who.includes(m.id)).map((m) => m.name).join(', ')}</span>}
+      </summary>
+      <div className="body">
+        <h3>Who is going</h3>
+        <p className="help">Tap to leave people out. Deals are then searched for the dates the rest can all make, and priced for that many. Only you see this; the Party doesn't change.</p>
+        <div className="wrap" role="group" aria-label="Who is going">
+          {done.map((m) => (
+            <button key={m.id} type="button" className={`chip sm ${draft.includes(m.id) ? 'on' : ''}`} aria-pressed={draft.includes(m.id)} onClick={() => toggle(m.id)}>{m.name}</button>
+          ))}
+          {members.filter((m) => !isComplete(m)).map((m) => (
+            <button key={m.id} type="button" className="chip sm off" disabled>{m.name} · not filled in</button>
+          ))}
+        </div>
+        {n < 2 ? (
+          <div className="result none" role="status">Choose at least 2 people.</div>
+        ) : (
+          <div className={`result ${starts.length ? '' : 'none'}`} role="status">
+            <b>{all ? `Everyone who filled in (${n})` : `${n} of ${done.length} chosen`}: {starts.length === 0
+              ? `no start date fits all ${n}`
+              : `${starts.length} ${starts.length === 1 ? 'start date fits' : 'start dates fit'} all ${n}`}</b>
+            {starts.length > 0 && ` (${starts.length === 1 ? long(starts[0]!) : `${short(starts[0]!)} to ${short(starts[starts.length - 1]!)}`})`}
+            {!all && `, instead of ${whole} for all ${done.length}`}.
+            {starts.length > MAX_STARTS && ` The first ${MAX_STARTS} are searched, Saturdays first.`}
+            <br />{budget ? `Budget they share: ${ils(budget[0])}–${budget[1].toLocaleString('en-US')}.` : 'They share no budget range.'}
+          </div>
+        )}
+        <button type="button" className="btn primary" disabled={n < 2 || draft.join(',') === appliedTag} onClick={() => apply(draft)}>
+          {all ? `Show deals for everyone (${n})` : `Show deals for these ${n}`}
+        </button>
+        {who && <button type="button" className="link" onClick={() => apply(null)}>Back to everyone ({done.length})</button>}
+      </div>
+    </details>
   );
 }
 
@@ -310,7 +378,8 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
 }
 
 export default function Deals() {
-  const { id, party, error, compare } = useParty();
+  // `party` here is the Party as the deals see it: narrowed to the admin's "who is going" filter when one is on.
+  const { id, party: wholeParty, scope: party, who, isAdmin, error, compare } = useParty();
   const s = party.settings;
   const searched = useMemo(() => candidateStarts(party), [party]);
   const [start, setStart] = useState<string>('all');
@@ -369,7 +438,7 @@ export default function Deals() {
     return { shown, stays, cards: [...by.entries()] };
   }, [all, start, site, filter, sort, resort, layout]);
   const span2 = sharedSpan(shared);
-  const filled = [...party.members.values()].filter(isComplete).length;
+  const filled = [...wholeParty.members.values()].filter(isComplete).length;
   const hidden = view?.hidden ?? [];
   const nCmp = compare.length;
   const withOffers = view?.sources.filter((x) => x.offers > 0).length ?? 0;
@@ -384,12 +453,14 @@ export default function Deals() {
           <div className="eyebrow">Deals for {s.title}</div>
           <h1>{cards.length} {cards.length === 1 ? 'stay' : 'stays'}</h1>
           {view && <p className="help">{shown.length} {shown.length === 1 ? 'deal' : 'deals'} over {starts.length} {starts.length === 1 ? 'start date' : 'start dates'}. Each card is one place to stay; its dates are choices inside the card.{' '}
-            {filled >= 2
+            {who
+              ? <>Stays are searched and priced for the <b>{view.people} people chosen in More filters</b>, of the {filled} who filled in.</>
+              : filled >= 2
               ? <>Stays are searched and priced for the <b>{view.people} people who filled in their dates</b>.</>
               : <>Stays are priced for 2 sharing until more members fill in their dates.</>}</p>}
         </div>
         <div className="wrap" style={{ gap: 6 }}>
-          {view && <span className="pill light group">Group of {view.people}</span>}
+          {view && <span className="pill light group">Group of {view.people}{who ? ` of ${filled}` : ''}</span>}
           <span className="pill light">{s.tripNights} nights</span>
           <span className="pill light">From {s.departureAirport === 'TLV' ? 'Tel Aviv' : s.departureAirport}</span>
           <span className="pill light">{s.destinationCountries.length ? s.destinationCountries.join(', ') : 'Anywhere in Europe'}</span>
@@ -433,6 +504,7 @@ export default function Deals() {
             </select>
           </label>
         </div>
+        {isAdmin && <MoreFilters id={id} party={wholeParty} who={who} onApply={() => { setStart('all'); setLimit(PAGE); }} />}
         {dealsError && <div className="error" role="alert">{dealsError} <button className="btn ghost" onClick={() => void reload()}>Try again</button></div>}
         {!view && !dealsError && <LiftLoader text="Loading the deals…" />}
         {jobs && jobs.pending > 0 && (

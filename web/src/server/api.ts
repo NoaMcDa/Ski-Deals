@@ -7,7 +7,7 @@
  * member gets a private key when they create or join a Party. The server keeps only a hash
  * of each key. People who join wait as pending until the admin approves them.
  */
-import { Party, PartyError, type DateMode, type IsoDate, type PartySettings } from '../lib';
+import { isComplete, Party, PartyError, type DateMode, type IsoDate, type PartySettings } from '../lib';
 import { toOption } from '../app/deals';
 import { collectNext, collectResult, dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
 import { deserialize, sampleParty, serialize, type StoredParty } from '../app/serialize';
@@ -70,7 +70,8 @@ export interface PartyView {
 export type Action =
   | { type: 'updateSettings'; settings: PartySettings }
   | { type: 'setConstraints'; mode: DateMode; dates: IsoDate[]; picks: number[] }
-  | { type: 'addOption'; dealId: string }
+  /** `who` names the members the admin's "who is going" filter kept when the deal was found. */
+  | { type: 'addOption'; dealId: string; who?: string[] }
   | { type: 'removeOption'; optionId: string }
   | { type: 'startVote' }
   | { type: 'closeVote' }
@@ -246,7 +247,7 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
         break;
       case 'addOption': {
         if (!deals) throw new HttpError(503, 'Deals are not set up on this server');
-        const deal = await findDeal(p, String(action.dealId), deals);
+        const deal = await findDeal(action.who ? narrowed(p, isAdmin, action.who) : p, String(action.dealId), deals);
         if (!deal) throw new PartyError('That deal is no longer on offer. Refresh the deals.');
         p.addOption(actor, toOption(deal));
         break;
@@ -298,6 +299,21 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
   return viewFor(row, key);
 }
 
+/**
+ * The Party as if only the named members were going: the admin's "who is going" filter on the
+ * deals. Only the admin may ask, for at least two members who filled in their dates and budget.
+ */
+function narrowed(party: Party, isAdmin: boolean, who: unknown): Party {
+  if (!isAdmin) throw new HttpError(403, 'Only the admin can choose who is going');
+  const ids = [...new Set(Array.isArray(who) ? who.map(String) : String(who).split(','))].filter(Boolean);
+  if (ids.length < 2) throw new HttpError(400, 'Choose at least 2 people');
+  for (const id of ids) {
+    const m = party.members.get(id);
+    if (!m || !isComplete(m)) throw new HttpError(400, 'Choose only members who filled in their dates and budget');
+  }
+  return party.only(ids);
+}
+
 function asStrings(x: unknown): string[] {
   if (!Array.isArray(x)) throw new PartyError('Expected a list of dates');
   return x.map(String);
@@ -329,13 +345,14 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
   throw new HttpError(400, 'Send JSON');
 }
 
-/** The Party as an approved member sees it, or a 403. */
-async function partyForMember(store: PartyStore, id: string, key: string | null) {
+/** The Party as an approved member sees it, or a 403. With `who`, narrowed to those members (admin only). */
+async function partyForMember(store: PartyStore, id: string, key: string | null, who: string | null = null) {
   const row = await load(store, id);
   const me = await whoIs(row, key);
   if (!me) throw new HttpError(403, 'Open this Party from your own invite link');
   if (me.status !== 'member') throw new HttpError(403, 'The admin hasn’t approved you yet');
-  return deserialize(row.party);
+  const party = deserialize(row.party);
+  return who ? narrowed(party, me.memberId === party.adminId, who) : party;
 }
 
 /**
@@ -379,7 +396,8 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
     }
     if (sub === 'deals') {
       if (!deals) throw new HttpError(503, 'Deals are not set up on this server');
-      const party = await partyForMember(store, id, key);
+      // ?who=<member ids> is the admin's filter: the deals as if only those members were going.
+      const party = await partyForMember(store, id, key, url.searchParams.get('who'));
       // ?start=<date> gives the deals of that start date, ?deals=0 the progress only.
       if (req.method === 'GET' && !parts[3]) {
         const q = new URL(req.url).searchParams;

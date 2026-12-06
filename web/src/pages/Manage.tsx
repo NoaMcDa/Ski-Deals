@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { addDays, isComplete, rangeLabel } from '../lib';
 import { dayOfMonth, ils, ilsK, long, runsText, span } from '../app/format';
@@ -17,6 +17,8 @@ export default function Manage({ group = false }: { group?: boolean }) {
   const { id, view, party, me, isAdmin, act, busy, error } = useParty();
   const [params] = useSearchParams();
   const [copied, setCopied] = useState(false);
+  /** The day of the "Who can go" map the admin tapped, to see who can't go then. */
+  const [day, setDay] = useState<string | null>(null);
   const s = party.settings;
   const members = [...party.members.values()];
   const done = members.filter(isComplete);
@@ -152,21 +154,33 @@ export default function Manage({ group = false }: { group?: boolean }) {
               {m.cells.map((d, i) => {
                 if (d === null) return <span key={`pad-${i}`} />;
                 const c = done.filter((x) => freeBy.get(x.id)?.has(d)).length;
-                const cls = done.length && c === done.length ? 'all' : done.length > 1 && c === done.length - 1 ? 'most' : '';
-                return (
-                  <div key={d} className={`heat ${cls}`} title={`${long(d)}: ${c} of ${done.length} can go`}>
-                    <b>{dayOfMonth(d)}</b><span>{c}/{done.length}</span>
-                  </div>
-                );
+                // The share of people who can go sets how deep the green is; the text turns white once it is dark.
+                const pct = done.length ? Math.round((c / done.length) * 100) : 0;
+                const cls = `heat ${c === 0 ? 'zero' : ''} ${pct >= 70 ? 'dark' : ''} ${day === d ? 'picked' : ''}`;
+                const label = `${long(d)}: ${c} of ${done.length} can go`;
+                const inner = <><b>{dayOfMonth(d)}</b><span>{c}/{done.length}</span></>;
+                return isAdmin
+                  ? <button key={d} type="button" className={cls} style={{ '--p': pct } as CSSProperties} aria-label={label} aria-pressed={day === d} onClick={() => setDay(day === d ? null : d)}>{inner}</button>
+                  : <div key={d} className={cls} style={{ '--p': pct } as CSSProperties} title={label}>{inner}</div>;
               })}
             </div>
           </div>
         ))}
-        <div className="legend">
-          <span><span className="swatch" style={{ background: 'var(--ok)', width: 12, height: 12 }} />All {done.length}</span>
-          <span><span className="swatch" style={{ background: 'var(--ok-mid)', width: 12, height: 12 }} />All but one</span>
-          <span><span className="swatch" style={{ border: '1px solid var(--field)', width: 10, height: 10 }} />Fewer</span>
+        <div className="heat-scale">
+          <span>Nobody</span>
+          <span className="steps" aria-hidden="true">{[0, 20, 40, 60, 80, 100].map((p) => <i key={p} style={{ '--p': p } as CSSProperties} />)}</span>
+          <span>All {done.length}</span>
         </div>
+        <p className="small muted">The darker the green, the more people can go that day.{isAdmin && ' Tap a day to see who can’t.'}</p>
+        {isAdmin && day && (() => {
+          const cant = done.filter((x) => !freeBy.get(x.id)?.has(day));
+          return (
+            <div className="heat-day" role="status">
+              <b>{long(day)} · {done.length - cant.length} of {done.length} can go</b>
+              <span>{cant.length ? `Can’t: ${cant.map((x) => x.name).join(', ')}` : 'Everyone who filled in can go.'}</span>
+            </div>
+          );
+        })()}
       </section>
 
       <section className="card" style={{ gap: 10 }}>

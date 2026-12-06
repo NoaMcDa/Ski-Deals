@@ -335,6 +335,21 @@ export class Party {
     this.member(memberId).votes.delete(optionId);
   }
 
+  /**
+   * A copy holding only the given members: the Party as if just they were going. The settings
+   * and options are the same; only who is counted for dates, budget and group size changes.
+   */
+  only(memberIds: Iterable<string>): Party {
+    const keep = new Set(memberIds);
+    const p = new Party(this.adminId, "", this.settings);
+    p.members.clear();
+    for (const [id, m] of this.members) if (keep.has(id)) p.members.set(id, m);
+    for (const [id, o] of this.options) p.options.set(id, o);
+    p.votingOpen = this.votingOpen;
+    p.locked = this.locked;
+    return p;
+  }
+
   // ----- results -----
 
   windowDays(): IsoDate[] {

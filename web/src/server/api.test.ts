@@ -115,6 +115,50 @@ describe('Party API', () => {
     expect(voted.body.party.members[0].votes[deal.id]).toBe('yes');
   });
 
+  it('lets the admin, and only the admin, see the deals as if only some members were going', async () => {
+    const { call, id, adminKey } = await setup();
+    const act = (action: unknown, key: string) => call('POST', `parties/${id}/actions`, action, key);
+    const join = async (name: string) => {
+      const j = await call('POST', `parties/${id}/join`, { name });
+      await act({ type: 'approve', memberId: j.body.memberId }, adminKey);
+      return { id: j.body.memberId as string, key: j.body.key as string };
+    };
+    const [ben, gal, dan, late] = [await join('Ben'), await join('Gal'), await join('Dan'), await join('Late')];
+    const feb = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `2027-02-${String(a + i).padStart(2, '0')}`);
+    // The admin can only go on 1-12 Feb, Ben from the 3rd; the others any day. Everyone: starts on the 3rd, 4th, 5th.
+    await act({ type: 'setConstraints', mode: 'whitelist', dates: feb(1, 12), picks: [0] }, adminKey);
+    await act({ type: 'setConstraints', mode: 'whitelist', dates: feb(3, 28), picks: [0, 1] }, ben.key);
+    await act({ type: 'setConstraints', mode: 'blacklist', dates: [], picks: [0, 1] }, gal.key);
+    await act({ type: 'setConstraints', mode: 'blacklist', dates: [], picks: [1] }, dan.key);
+
+    const all = (await call('GET', `parties/${id}/deals?deals=0`, undefined, adminKey)).body;
+    expect([all.people, all.starts]).toEqual([4, ['2027-02-03', '2027-02-04', '2027-02-05']]);
+
+    const who = [ben.id, gal.id, dan.id].join(',');
+    const some = (await call('GET', `parties/${id}/deals?deals=0&who=${who}`, undefined, adminKey)).body;
+    expect(some.people).toBe(3);
+    // Without the admin the three can start any day from the 3rd to the 21st: 14 are searched, Saturdays first.
+    expect(some.starts.slice(0, 4)).toEqual(['2027-02-06', '2027-02-13', '2027-02-20', '2027-02-03']);
+    expect(some.starts).toHaveLength(14);
+
+    expect((await call('GET', `parties/${id}/deals?deals=0&who=${who}`, undefined, ben.key)).status).toBe(403);
+    expect((await call('GET', `parties/${id}/deals?deals=0&who=${ben.id}`, undefined, adminKey)).status).toBe(400);
+    expect((await call('GET', `parties/${id}/deals?deals=0&who=${ben.id},${late.id}`, undefined, adminKey)).status).toBe(400);
+    expect((await call('GET', `parties/${id}/deals?deals=0&who=${ben.id},nobody`, undefined, adminKey)).status).toBe(400);
+
+    // A deal found for the three starts on a day the whole Party cannot do, so adding it to the vote needs the same filter.
+    let view = (await call('POST', `parties/${id}/deals/refresh?who=${who}`, undefined, adminKey)).body;
+    while (view.jobs.pending > 0) view = (await call('POST', `parties/${id}/deals/refresh?who=${who}`, undefined, adminKey)).body;
+    const deal = view.deals.find((d: any) => d.start === '2027-02-13');
+    expect(deal).toBeTruthy();
+    expect((await act({ type: 'addOption', dealId: deal.id }, adminKey)).status).toBe(400);
+    const added = await act({ type: 'addOption', dealId: deal.id, who: who.split(',') }, adminKey);
+    expect(added.status).toBe(200);
+    expect(added.body.party.options.map((o: any) => o.id)).toEqual([deal.id]);
+    // The Party itself still holds everyone.
+    expect(added.body.party.members).toHaveLength(5);
+  });
+
   it('rejects bad input and unknown Parties', async () => {
     const { call, id, adminKey } = await setup();
     expect((await call('GET', 'parties/nope-nope-nope')).status).toBe(404);
