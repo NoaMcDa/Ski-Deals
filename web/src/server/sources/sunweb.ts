@@ -55,7 +55,7 @@ interface Result {
 
 /**
  * What the selling points say about the way to the slopes. Ski-in, ski-out wording and being on the
- * slopes themselves ("On the slopes", "Directly by the piste") give 0 metres, a stated distance gives
+ * slopes themselves ("On the slopes", "Directly on the piste") give 0 metres, a stated distance gives
  * that many; anything vaguer ("Close to the slopes") is passed on in Sunweb's words.
  */
 export function slopeFrom(usps: string[] | undefined): { liftM?: number; slopeText?: string } {

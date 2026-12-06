@@ -29,14 +29,15 @@ export const photo = (url: string | null | undefined): { image?: string } =>
 
 /**
  * Whether a site's words put the stay on the slopes themselves, which is ski-in, ski-out:
- * "On the slopes", "Directly by the piste", "Right next to the slopes", "Ski-in/ski-out".
- * Words about time or a walk ("on the slopes in no time", "close to the slopes") do not count.
+ * "On the slopes", "Directly on the piste", "Ski-in/ski-out". Being by or next to the slopes
+ * ("Directly by the slopes") does not count: how far that is depends on the place, so only a
+ * stated distance says. Words about time or a walk ("on the slopes in no time") do not count either.
  */
 export function saysOnSlopes(text: string | null | undefined): boolean {
   const t = text ?? '';
   if (/ski[- ]?in\b.{0,3}ski[- ]?out/i.test(t)) return true;
   if (/\b(no time|close|near|walk|minutes?|short|around)\b/i.test(t)) return false;
-  return /\b(?:on|onto|by|next to|at the foot of)\s+(?:the\s+)?(?:[\w'’-]+\s+){0,4}?(?:ski\s+)?(?:slopes?|pistes?)\b/i.test(t);
+  return /\b(?:on|onto)\s+(?:the\s+)?(?:[\w'’-]+\s+){0,4}?(?:ski\s+)?(?:slopes?|pistes?)\b/i.test(t);
 }
 
 export interface SourceOffer {
