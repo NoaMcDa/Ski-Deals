@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import source from './issta';
+import source, { retry } from './issta';
 import { SourceError } from './types';
 import { replay } from './testing';
 import calendar from './fixtures/issta-calendar.json?raw';
@@ -9,6 +9,8 @@ import results from './fixtures/issta-results.html?raw';
 const q = { resortId: 'val-thorens', start: '2027-03-14', nights: 7, adults: 2, from: 'TLV' };
 const cal = { match: '/ski/calendardates', body: calendar };
 const noResults = '<html><body><div class="message-box message-page-background message-box-noresults"><h3>לא מצאנו</h3></div></body></html>';
+
+retry.waitMs = 0;
 
 describe('issta', () => {
   it('parses hotel cards, per person from the party total, with the real departure', async () => {
@@ -47,6 +49,22 @@ describe('issta', () => {
     const ctx = replay([]);
     expect(await source.search({ ...q, resortId: 'zermatt' }, ctx)).toEqual([]);
     expect(ctx.calls).toHaveLength(0);
+  });
+
+  it('reads an incomplete results page once more before giving up', async () => {
+    const ctx = replay([cal, { match: '/ski/results.aspx', body: results }]);
+    let first = true;
+    const flaky = { fetch: (async (u: RequestInfo | URL, init?: RequestInit) => {
+      if (String(u).includes('/ski/results.aspx') && first) {
+        first = false;
+        return new Response('<html><head><title>Busy</title></head><body></body></html>');
+      }
+      return ctx.fetch(u, init);
+    }) as typeof fetch };
+    expect((await source.search(q, flaky)).length).toBe(3);
+    const broken = replay([cal, { match: '/ski/results.aspx', body: '<html><head><title>Busy</title></head><body></body></html>' }]);
+    await expect(source.search(q, broken)).rejects.toThrow(/neither hotels.*titled "Busy"/);
+    expect(broken.calls.filter((c) => c.url.includes('/ski/results.aspx'))).toHaveLength(2);
   });
 
   it('throws SourceError on a broken response', async () => {
