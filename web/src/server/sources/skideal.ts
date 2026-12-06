@@ -138,6 +138,7 @@ async function search(q: SearchQuery, ctx: SourceContext): Promise<SourceOffer[]
         currency: 'EUR',
         url: link.startsWith('https://') ? link : SITE,
         note: `"From" price per person, based on ${basis}.`,
+        room: { checked: false, text: `Ski Deal does not say what is free${people ? `; its price is for ${people} sharing the ${apartment ? 'apartment' : 'room'}` : ''}.` },
         // The hotel's description on the card sometimes says "ski in\out".
         ...(/ski[- ]?in\s*[\\/&,-]*\s*(?:ski[- ]?)?out/i.test(card.text) ? { liftM: 0 } : {}),
         ...photo(/url\(\s*['"]?([^'")]+)/.exec(card.querySelector('.item-thumbnail-image')?.getAttribute('style') ?? '')?.[1]),

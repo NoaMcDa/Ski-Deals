@@ -109,6 +109,7 @@ async function search(q: SearchQuery, ctx: SourceContext): Promise<SourceOffer[]
       pricePerPerson: Math.round(hit.total / q.adults), partyPrice: hit.total,
       currency: 'EUR',
       url: `${SITE}/r/${club.slug}?${params}`,
+      room: { checked: true, text: `Club Med priced this stay for ${q.adults} adults.` },
       note: `Total for ${q.adults} divided by ${q.adults}, cheapest room${hit.room.title ? ` (${hit.room.title})` : ''}. Ski lessons included, rental gear not.`,
     }];
   }

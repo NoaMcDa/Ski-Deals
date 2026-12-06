@@ -5,7 +5,8 @@
  *
  * Price meaning: per person, in EUR, for the whole stay. The list price from /api/products is only a
  * season "from" price, so for each product we read the dated entry in offersWithoutTransportInfo of
- * GET /api/product/{uuid} (price, available_stock). An entry counts only if available_stock >= adults.
+ * GET /api/product/{uuid} (price, available_stock). An entry with fewer places left than adults is
+ * reported as having no room.
  * Stays are Sunday to Saturday (6 nights), so we search one day either side of the query start.
  *
  * Requests: 1 list call plus one detail call (about 1.2 MB each) for at most 4 products.
@@ -58,7 +59,8 @@ export function parseDetail(body: unknown, item: Item, q: SearchQuery): SourceOf
   for (const o of dated) {
     if (typeof o.date !== 'number' || !o.price || o.price <= 0) continue;
     if (o.vendable === false || o.available === false) continue;
-    if ((o.available_stock ?? 0) < q.adults) continue;
+    const left = o.available_stock ?? 0;
+    if (left < 1) continue;
     const start = new Date(o.date * 1000).toISOString().slice(0, 10);
     if (start < lo || start > hi) continue;
     out.push({
@@ -69,7 +71,9 @@ export function parseDetail(body: unknown, item: Item, q: SearchQuery): SourceOf
       includes: ['lodging', 'food', 'liftPass', 'gear'],
       pricePerPerson: Math.round(o.price), currency: 'EUR',
       url: ORIGIN + (item.url ?? '/sejours'),
-      note: `${o.available_stock} places left; without UCPA coach or train`,
+      note: `${left} places left; without UCPA coach or train`,
+      ...(left < q.adults ? { noRoom: `${left} ${left === 1 ? 'place' : 'places'} left, ${q.adults} needed` }
+        : { room: { checked: true, text: `UCPA has ${left} ${left === 1 ? 'place' : 'places'} left.` } }),
     });
   }
   return out;

@@ -8,7 +8,7 @@
  * is marked as an estimate, so a reader can always tell a fetched price from a guess.
  */
 import { addDays, SUPPLIERS_BY_ID, type IsoDate, type PartySettings } from '../lib';
-import { orderDeals, PARTS, type Deal, type Part, type PartLabel, type Quote } from '../app/deals';
+import { orderDeals, PARTS, type Deal, type HiddenStay, type Part, type PartLabel, type Quote } from '../app/deals';
 import { RESORTS_BY_ID } from '../app/resorts';
 import { RESORT_AIRPORT, saysOnSlopes, type Currency, type PartKey, type SearchQuery, type SourceOffer } from './sources/types';
 
@@ -90,6 +90,22 @@ interface Priced {
   ils: number;
 }
 
+/** The stays a site showed to have no room for the group, each once, with the reason. */
+export function hiddenStays(settings: PartySettings, batches: Batch[], meta: Record<string, SourceMeta>): HiddenStay[] {
+  const out = new Map<string, HiddenStay>();
+  for (const b of batches) {
+    for (const o of b.offers) {
+      const resort = RESORTS_BY_ID[o.resortId];
+      const m = meta[o.source];
+      if (!o.noRoom || !resort || !m || out.has(dealId(o))) continue;
+      if (settings.destinationCountries.length && !settings.destinationCountries.includes(resort.country)) continue;
+      if (m.supplierId ? !settings.packageSuppliers.includes(m.supplierId) : !settings.includeSelfAssembled) continue;
+      out.set(dealId(o), { id: dealId(o), title: o.title, resort: resort.name, site: m.name, start: o.start, end: addDays(o.start, o.nights), why: o.noRoom });
+    }
+  }
+  return [...out.values()].sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
+}
+
 /** Every deal for the Party's settings from the fetched batches, sorted for the deal finder. */
 export function assembleDeals(
   settings: PartySettings, starts: IsoDate[], batches: Batch[], rates: Rates, meta: Record<string, SourceMeta>,
@@ -132,7 +148,7 @@ export function assembleDeals(
       const perSource = new Map<string, Priced[]>();
       for (const o of here) {
         const m = meta[o.source];
-        if (!m || !o.includes.includes('lodging')) continue;
+        if (!m || !o.includes.includes('lodging') || o.noRoom) continue;
         // Keep stays of the Party's length, and stays one night shorter that end inside the week (some sites sell Sunday to Saturday, or Friday to Thursday).
         const shorter = o.nights === settings.tripNights - 1 && o.start >= addDays(start, -1) && addDays(o.start, o.nights) <= weekEnd;
         if (o.nights !== settings.tripNights && !shorter) continue;
@@ -189,7 +205,7 @@ export function assembleDeals(
               lodging: o.lodging ? `${o.title}, ${o.lodging}` : o.title,
               // Answers saved before the sites' "on the slopes" wording counted still carry only the words.
               liftM: o.liftM ?? (saysOnSlopes(o.slopeText) ? 0 : null), cancelDays: null, cancelText: o.cancelText ?? 'Cancellation terms are on the site',
-              url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}), ...(o.image ? { image: o.image } : {}),
+              url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}), ...(o.image ? { image: o.image } : {}), ...(o.room ? { room: o.room } : {}),
             },
             resort,
             start: dealStart,

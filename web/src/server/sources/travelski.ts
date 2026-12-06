@@ -99,6 +99,7 @@ function parseProducts(body: unknown, q: SearchQuery): SourceOffer[] {
         ...photo(p.imageMedium ?? p.image),
         cancelText: x.cancelationUntil && x.cancelationUntil >= today ? `free cancellation until ${x.cancelationUntil}` : undefined,
         note: `${x.skipass ?? 6}-day lift pass${parts.includes('gear') ? ' and ski hire' : ''}; room sleeps ${x.capacity}, price shared by ${q.adults}`,
+        room: { checked: true, text: `one unit that sleeps ${x.capacity}.` },
       });
     }
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import source, { slopeFrom } from './sunweb';
+import source, { layouts, slopeFrom } from './sunweb';
 import { SourceError } from './types';
 import { replay } from './testing';
 import body from './fixtures/sunweb.json?raw';
@@ -20,6 +20,23 @@ describe('sunweb', () => {
     expect(call.url).toContain('City%5B0%5D=1215');
     expect(call.url).toContain('contextItemId=6c9cd880-6368-4729-8a1e-84710df166cf');
     expect(call.url).toContain('Participants%5B0%5D%5B1%5D');
+  });
+
+  it('asks for a larger party in several room layouts and keeps each stay once', async () => {
+    expect([2, 3, 4, 5, 6, 7].map(layouts)).toEqual([
+      [[2]], [[3], [2, 1]], [[4], [2, 2]], [[5], [3, 2], [2, 2, 1]], [[6], [2, 2, 2], [3, 3]], [[7], [3, 2, 2], [2, 2, 2, 1]]]);
+    const ctx = replay([pageRec, { match: 'GetSearchResponse', body }]);
+    const offers = await source.search({ ...q, adults: 5 }, ctx);
+    const asked = ctx.calls.filter((c) => c.url.includes('GetSearchResponse')).map((c) => decodeURIComponent(c.url));
+    expect(asked).toHaveLength(3);
+    expect(asked[0]).toContain('Participants[0][4]');
+    expect(asked[1]).toContain('Participants[1][1]');
+    expect(asked[1]).not.toContain('Participants[0][3]');
+    expect(asked[2]).toContain('Participants[2][0]');
+    // The same three stays come back for each layout here, so each is listed once, with the first layout.
+    expect(offers).toHaveLength(3);
+    expect(offers[0]!.room).toEqual({ checked: true, text: 'one room or apartment for all 5, on sale on Sunweb when searched.' });
+    expect((await source.search(q, replay([pageRec, { match: 'GetSearchResponse', body }])))[0]!.room!.text).toBe('one room or apartment for all 2, on sale on Sunweb when searched.');
   });
 
   it('reads the way to the slopes from the selling points', async () => {

@@ -79,6 +79,7 @@ function toOffer(card: HTMLElement, q: SearchQuery): SourceOffer | null {
     // The card's filter classes: "ski-in-ski-out" or "direct-access-to-ski-pistes".
     liftM: /\b(ski-in-ski-out|direct-access-to-ski-pistes)\b/.test(card.getAttribute('class') ?? '') ? 0 : undefined,
     note: `From-price for the whole ${kind || 'unit'}, shared by ${q.adults}; the cheapest unit may sleep many more.`,
+    room: { checked: false, text: `Ski France shows the price of its cheapest ${kind || 'unit'} here and does not say how many it sleeps.` },
   };
 }
 

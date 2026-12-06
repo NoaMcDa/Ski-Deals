@@ -10,7 +10,12 @@
  *
  * Endpoint: GET /api/sitecore/SearchApi/GetSearchResponse?...  It needs contextItemId (the search
  * page's Sitecore id), which is read from the public /ski/search page at run time. Travellers are
- * sent as one date of birth per adult. One search = 2 requests (page + search).
+ * sent as one date of birth per adult, grouped by room: Participants[room][person].
+ *
+ * A party of more than 2 is asked for in up to three room layouts (all in one unit, rooms of two
+ * with a three or a single for an odd one, two equal halves), because each layout returns different
+ * accommodation: 5 in one unit finds large apartments, 3 + 2 finds hotels and smaller apartments.
+ * Each accommodation keeps its cheapest layout. One search = 1 page request + 1 per layout.
  */
 import { photo, saysOnSlopes, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson, getText } from './http';
@@ -82,7 +87,22 @@ async function contextItemId(ctx: SourceContext): Promise<string> {
   return m[1]!;
 }
 
-function parseResults(body: unknown, q: SearchQuery): SourceOffer[] {
+/** The room layouts to ask for, e.g. 5 people: [5], [3, 2], [2, 2, 1]. */
+export function layouts(people: number): number[][] {
+  if (people <= 2) return [[people]];
+  const twos = Array.from({ length: Math.floor(people / 2) }, () => 2);
+  const all = people % 2 === 0
+    ? [[people], twos, [people / 2, people / 2]]
+    : [[people], [3, ...twos.slice(1)], [...twos, 1]];
+  const seen = new Set<string>();
+  return all.filter((l) => !seen.has(l.join()) && !!seen.add(l.join()));
+}
+
+const layoutText = (l: number[]) => (l.length === 1
+  ? `one room or apartment for all ${l[0]}, on sale on Sunweb when searched.`
+  : `${l.length} rooms or apartments (${l.join(' + ')}), on sale on Sunweb when searched.`);
+
+function parseResults(body: unknown, q: SearchQuery, layout: number[] = [q.adults]): SourceOffer[] {
   const results = (body as { results?: Result[] } | null)?.results;
   if (!Array.isArray(results)) throw new SourceError(ID, 'unexpected search response');
   const out = new Map<string, SourceOffer>();
@@ -103,12 +123,13 @@ function parseResults(body: unknown, q: SearchQuery): SourceOffer[] {
       includes, pricePerPerson: Math.round(p.totalPrice / q.adults), partyPrice: p.totalPrice, currency: 'GBP',
       url: path ? ORIGIN + path : `${ORIGIN}/ski/search`,
       note: 'self-drive, no flight or transfer',
+      room: { checked: true, text: layoutText(layout) },
       ...slopeFrom(r.usps),
       // The address is the full-size original (over 1 MB); the site's image server scales it on request.
       ...photo(r.images?.[0] ? `${r.images[0].split('?')[0]}?width=640&mode=crop&scale=both` : undefined),
     });
   }
-  return [...out.values()].sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);
+  return [...out.values()];
 }
 
 const source: Source = {
@@ -123,19 +144,25 @@ const source: Source = {
     if (!cities) return [];
     const id = await contextItemId(ctx);
     const born = new Date(Date.now() - 30 * 365.25 * 86_400_000).toISOString().slice(0, 10);
-    const params = new URLSearchParams();
-    params.set('Duration[0]', `${q.nights + 1}-${q.nights + 1}`);
-    // Search one day either side so a Friday or Sunday changeover is found too.
-    params.set('DepartureDate[0]', addDays(q.start, -1));
-    params.set('DepartureDate[1]', addDays(q.start, 1));
-    for (let i = 0; i < q.adults; i++) params.set(`Participants[0][${i}]`, born);
-    params.set('TransportType', 'SelfDrive');
-    cities.forEach((c, i) => params.set(`City[${i}]`, String(c)));
-    params.set('contextItemId', id);
-    params.set('limit', '50');
-    params.set('offset', '0');
-    const body = await getJson(ctx, ID, `${ORIGIN}/api/sitecore/SearchApi/GetSearchResponse?${params}`, { headers: { accept: 'application/json' } });
-    return parseResults(body, q);
+    const best = new Map<string, SourceOffer>();
+    for (const layout of layouts(q.adults)) {
+      const params = new URLSearchParams();
+      params.set('Duration[0]', `${q.nights + 1}-${q.nights + 1}`);
+      // Search one day either side so a Friday or Sunday changeover is found too.
+      params.set('DepartureDate[0]', addDays(q.start, -1));
+      params.set('DepartureDate[1]', addDays(q.start, 1));
+      layout.forEach((n, room) => { for (let i = 0; i < n; i++) params.set(`Participants[${room}][${i}]`, born); });
+      params.set('TransportType', 'SelfDrive');
+      cities.forEach((c, i) => params.set(`City[${i}]`, String(c)));
+      params.set('contextItemId', id);
+      params.set('limit', '50');
+      params.set('offset', '0');
+      const body = await getJson(ctx, ID, `${ORIGIN}/api/sitecore/SearchApi/GetSearchResponse?${params}`, { headers: { accept: 'application/json' } });
+      for (const o of parseResults(body, q, layout)) {
+        if ((best.get(o.ref)?.pricePerPerson ?? Infinity) > o.pricePerPerson) best.set(o.ref, o);
+      }
+    }
+    return [...best.values()].sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);
   },
 };
 
