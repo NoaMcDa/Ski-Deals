@@ -300,6 +300,7 @@ export default function Deals() {
   const s = party.settings;
   const searched = useMemo(() => candidateStarts(party), [party]);
   const [start, setStart] = useState<string>('all');
+  const [site, setSite] = useState<string>('all');
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<DealSort>('recommended');
   const [limit, setLimit] = useState(PAGE);
@@ -328,10 +329,21 @@ export default function Deals() {
     }
     return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [all]);
+  // The site each deal's stay or package is booked on.
+  const sites = useMemo(() => {
+    const by = new Map<string, { id: string; name: string; n: number }>();
+    for (const d of all) {
+      const x = by.get(d.offer.source) ?? { id: d.offer.source, name: view?.sources.find((y) => y.id === d.offer.source)?.name ?? d.offer.source, n: 0 };
+      x.n++;
+      by.set(x.id, x);
+    }
+    return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [all, view]);
   const { shown, stays, cards } = useMemo(() => {
     const shown = sortDeals(all.filter((d) =>
       (resort === 'all' || d.resort.id === resort) &&
       (start === 'all' || d.start === start) &&
+      (site === 'all' || d.offer.source === site) &&
       (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter))), sort);
     const stays = groupStays(shown);
     // One card per stay, or per building with its rooms inside.
@@ -341,7 +353,7 @@ export default function Deals() {
       by.set(k, [...(by.get(k) ?? []), x]);
     }
     return { shown, stays, cards: [...by.entries()] };
-  }, [all, start, filter, sort, resort, layout]);
+  }, [all, start, site, filter, sort, resort, layout]);
   const span2 = sharedSpan(shared);
   const nCmp = compare.length;
   const withOffers = view?.sources.filter((x) => x.offers > 0).length ?? 0;
@@ -376,6 +388,14 @@ export default function Deals() {
               <select value={start} onChange={(e) => { setStart(e.target.value); setLimit(PAGE); }}>
                 <option value="all">All dates ({starts.length} start days)</option>
                 {starts.map((d) => <option key={d} value={d}>{WEEKDAY[weekdayMon0(d)]} {span(d, addDays(d, s.tripNights))}</option>)}
+              </select>
+            </label>
+          )}
+          {sites.length > 1 && (
+            <label className="sort">Site
+              <select value={sites.some((x) => x.id === site) ? site : 'all'} onChange={(e) => { setSite(e.target.value); setLimit(PAGE); }}>
+                <option value="all">All sites ({sites.length})</option>
+                {sites.map((x) => <option key={x.id} value={x.id}>{x.name}: {x.n} {x.n === 1 ? 'deal' : 'deals'}</option>)}
               </select>
             </label>
           )}
