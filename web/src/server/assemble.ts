@@ -10,7 +10,7 @@
 import { addDays, SUPPLIERS_BY_ID, type IsoDate, type PartySettings } from '../lib';
 import { orderDeals, PARTS, type Deal, type Part, type PartLabel, type Quote } from '../app/deals';
 import { RESORTS_BY_ID } from '../app/resorts';
-import { RESORT_AIRPORT, type Currency, type PartKey, type SearchQuery, type SourceOffer } from './sources/types';
+import { RESORT_AIRPORT, saysOnSlopes, type Currency, type PartKey, type SearchQuery, type SourceOffer } from './sources/types';
 
 export interface SourceMeta {
   id: string;
@@ -187,7 +187,8 @@ export function assembleDeals(
             offer: {
               id, source: sourceId, supplierId: m.supplierId ?? null, resortId: resort.id, title: o.title,
               lodging: o.lodging ? `${o.title}, ${o.lodging}` : o.title,
-              liftM: o.liftM ?? null, cancelDays: null, cancelText: o.cancelText ?? 'Cancellation terms are on the site',
+              // Answers saved before the sites' "on the slopes" wording counted still carry only the words.
+              liftM: o.liftM ?? (saysOnSlopes(o.slopeText) ? 0 : null), cancelDays: null, cancelText: o.cancelText ?? 'Cancellation terms are on the site',
               url: o.url, quote: quoteOf(o), ...(note ? { note } : {}), ...(o.slopeText ? { slopeText: o.slopeText } : {}), ...(o.image ? { image: o.image } : {}),
             },
             resort,

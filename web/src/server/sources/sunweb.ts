@@ -12,7 +12,7 @@
  * page's Sitecore id), which is read from the public /ski/search page at run time. Travellers are
  * sent as one date of birth per adult. One search = 2 requests (page + search).
  */
-import { photo, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { photo, saysOnSlopes, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson, getText } from './http';
 
 const ID = 'sunweb';
@@ -54,14 +54,18 @@ interface Result {
 }
 
 /**
- * What the selling points say about the way to the slopes. Ski-in, ski-out wording gives 0 metres and a
- * stated distance gives that many; anything vaguer ("Close to the slopes") is passed on in Sunweb's words.
+ * What the selling points say about the way to the slopes. Ski-in, ski-out wording and being on the
+ * slopes themselves ("On the slopes", "Directly by the piste") give 0 metres, a stated distance gives
+ * that many; anything vaguer ("Close to the slopes") is passed on in Sunweb's words.
  */
 export function slopeFrom(usps: string[] | undefined): { liftM?: number; slopeText?: string } {
   const about = (usps ?? []).map((u) => u.trim())
     .filter((u) => /\b(ski[- ]?in|slopes?|pistes?|lift|gondola)\b/i.test(u) && !/\b(views?|school|bus)\b/i.test(u));
   const skiIn = about.find((u) => /ski[- ]?in\b.{0,3}ski[- ]?out/i.test(u));
   if (skiIn) return { liftM: 0, slopeText: skiIn };
+  const stated = about.some((u) => /\d\s*(?:m|metres?|meters?)\b/i.test(u));
+  const onSlopes = about.find(saysOnSlopes);
+  if (onSlopes && !stated) return { liftM: 0, slopeText: onSlopes };
   for (const u of about) {
     const m = u.match(/(\d{1,4})\s*(?:m|metres?|meters?)\b/i);
     if (m) return { liftM: Number(m[1]), slopeText: u };

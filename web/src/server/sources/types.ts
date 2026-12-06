@@ -27,6 +27,18 @@ export interface SearchQuery {
 export const photo = (url: string | null | undefined): { image?: string } =>
   (url && /^https:\/\/[^\s"'<>]{8,400}$/.test(url.trim()) ? { image: url.trim() } : {});
 
+/**
+ * Whether a site's words put the stay on the slopes themselves, which is ski-in, ski-out:
+ * "On the slopes", "Directly by the piste", "Right next to the slopes", "Ski-in/ski-out".
+ * Words about time or a walk ("on the slopes in no time", "close to the slopes") do not count.
+ */
+export function saysOnSlopes(text: string | null | undefined): boolean {
+  const t = text ?? '';
+  if (/ski[- ]?in\b.{0,3}ski[- ]?out/i.test(t)) return true;
+  if (/\b(no time|close|near|walk|minutes?|short|around)\b/i.test(t)) return false;
+  return /\b(?:on|onto|by|next to|at the foot of)\s+(?:the\s+)?(?:[\w'’-]+\s+){0,4}?(?:ski\s+)?(?:slopes?|pistes?)\b/i.test(t);
+}
+
 export interface SourceOffer {
   /** The source's id. */
   source: string;
