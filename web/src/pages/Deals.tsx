@@ -25,7 +25,7 @@ const SORTS: readonly (readonly [DealSort, string])[] = [
 /** What one site did for this Party's searches, in a few words. */
 function siteStatus(x: DealsView['sources'][number]): { text: string; bad: boolean } {
   if (x.pausedUntil) return { text: 'Refused, paused for now', bad: true };
-  if (x.offers > 0) return { text: `${x.offers} ${x.offers === 1 ? 'offer' : 'offers'}${x.failed ? `, ${x.failed} searches refused` : ''}`, bad: false };
+  if (x.offers > 0) return { text: `${x.offers} ${x.offers === 1 ? 'offer' : 'offers'}${x.failed ? `, ${x.failed} ${x.failed === 1 ? 'search' : 'searches'} failed` : ''}`, bad: false };
   if (x.deferred > 0) return { text: 'Waiting for the collector', bad: false };
   if (x.pending > 0) return { text: 'Searching', bad: false };
   if (x.failed > 0) return { text: 'No answer, trying again later', bad: true };

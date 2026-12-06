@@ -72,7 +72,8 @@ function parseResults(html: string, q: SearchQuery): SourceOffer[] {
   const cards = root.querySelectorAll('div.result[data-totalprice]');
   if (!cards.length) {
     if (root.querySelector('.message-box-noresults')) return [];
-    throw new SourceError(ID, 'results page has neither hotels nor a no-results message');
+    const title = (root.querySelector('title')?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    throw new SourceError(ID, `results page has neither hotels nor a no-results message (${html.length} characters${title ? `, titled "${title}"` : ''})`);
   }
   const out: SourceOffer[] = [];
   for (const card of cards) {
@@ -115,9 +116,20 @@ async function searchDeparture(q: SearchQuery, ctx: SourceContext, dcode: string
     dcode, resortcode: code, fdate: ddmmyy(dep), tdate: ddmmyy(addDays(dep, q.nights - 1)),
     'roompax[0].adt': String(q.adults), departurecitycode: 'TLV',
   });
-  const html = await getText(ctx, ID, `${SITE}/ski/results.aspx?${p}`, { headers: { 'accept-language': 'he-IL,he;q=0.9,en;q=0.8' } });
-  return parseResults(html, q);
+  const page = () => getText(ctx, ID, `${SITE}/ski/results.aspx?${p}`, { headers: { 'accept-language': 'he-IL,he;q=0.9,en;q=0.8' } });
+  try {
+    return parseResults(await page(), q);
+  } catch (e) {
+    // Now and then the site answers a burst of searches with a page that has neither hotels nor
+    // a no-results message; the same address read a moment later is complete. Read it once more.
+    if (!(e instanceof SourceError) || !/neither hotels/.test(e.message)) throw e;
+    await new Promise((r) => setTimeout(r, retry.waitMs));
+    return parseResults(await page(), q);
+  }
 }
+
+/** How long to wait before reading an incomplete results page again. Tests set it to 0. */
+export const retry = { waitMs: 1500 };
 
 const source: Source = {
   id: ID,
