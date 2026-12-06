@@ -5,6 +5,7 @@ import type { PartySummary } from '../server/api';
 import { dayOfMonth, long, monthKey, monthTitle, runsText, short, span, weekdayMon0 } from '../app/format';
 import { useParty } from '../app/useParty';
 import { Check } from '../app/ResortArt';
+import { press } from '../app/Motion';
 
 type InviteInfo = Omit<PartySummary, 'adminName'>;
 
@@ -126,7 +127,7 @@ export function ConstraintsEditor({ bare = false, onSaved, onCancel }: { bare?: 
                   className={`day ${mode === 'whitelist' ? 'white' : 'black'} ${isAvail(d) ? 'avail' : ''}`}
                   aria-pressed={marked.has(d)}
                   aria-label={`${long(d)}, ${isAvail(d) ? 'available' : 'not available'}`}
-                  onClick={() => toggleDay(d)}>{dayOfMonth(d)}</button>
+                  onClick={(e) => { press(e); toggleDay(d); }}>{dayOfMonth(d)}</button>
               ))}
             </div>
           </div>

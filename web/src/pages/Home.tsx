@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, createSample, forgetParty, loadParty, useAppState } from '../app/store';
 import { long } from '../app/format';
+import { LiftLoader, Snowfall } from '../app/Motion';
 
 export default function Home() {
   const state = useAppState();
@@ -44,6 +45,7 @@ export default function Home() {
           <path d="M210 18 L232 40 L216 44 L198 32 Z M500 34 L520 52 L506 55 L490 44 Z" fill="#FFFFFF" opacity=".9" />
           <path d="M0 120 L0 98 L90 66 L170 100 L260 58 L350 102 L440 72 L530 104 L600 84 L600 120 Z" fill="#F2F5F3" />
         </svg>
+        <Snowfall />
       </section>
       <Link viewTransition className="btn primary big" to="/new">Create a Party</Link>
       <h2>Your Parties</h2>
@@ -55,7 +57,7 @@ export default function Home() {
         if (!v) {
           return (
             <div key={id} className="card">
-              <p className="help">{err ? (err.status === 404 ? 'This Party no longer exists.' : `Can’t load this Party: ${err.message}`) : 'Loading…'}</p>
+              {err ? <p className="help">{err.status === 404 ? 'This Party no longer exists.' : `Can’t load this Party: ${err.message}`}</p> : <LiftLoader text="Loading…" />}
               {err?.status === 404 && <button className="btn ghost" onClick={() => forgetParty(id)}>Remove from this list</button>}
             </div>
           );

@@ -355,8 +355,32 @@ table.compare .links { display: flex; flex-direction: column; align-items: flex-
 
 /* ----- live deal search ----- */
 .search-status { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; font-size: 13.5px; display: flex; flex-direction: column; gap: 8px; }
-.search-bar { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
-.search-bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--primary) 0%, #2E9C8B 50%, var(--primary) 100%); background-size: 200% 100%; transition: width .5s var(--ease); animation: shimmer 1.4s linear infinite; }
+/* The search's progress as a slope: the skier's place on it is the share of searches done. */
+.ski-run { position: relative; height: 48px; }
+.ski-track { position: absolute; inset: 0 14px; width: calc(100% - 28px); height: 100%; overflow: visible; }
+.ski-done { clip-path: inset(0 calc((1 - var(--p)) * 100%) 0 0); transition: clip-path .6s var(--ease); }
+.ski-flag { position: absolute; right: 8px; top: 20px; }
+.ski-carrier { position: absolute; left: 0; top: 2px; width: calc(100% - 28px); height: 28px; transform: translate(calc(var(--p) * 100%), calc(var(--p) * 18px)); transition: transform .6s var(--ease); }
+.skier { display: block; transform: rotate(6deg); animation: ski-bob .5s ease-in-out infinite alternate; }
+.ski-puffs i { position: absolute; left: 2px; top: 20px; width: 5px; height: 5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px var(--line); opacity: 0; animation: puff .9s ease-out infinite; }
+.ski-puffs i:nth-child(2) { animation-delay: .3s; top: 18px; }
+.ski-puffs i:nth-child(3) { animation-delay: .6s; top: 22px; }
+
+/* A chair travelling up a cable: the loading sign for short waits. */
+.lift-load { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--muted); }
+.lift-load svg { flex: none; overflow: visible; }
+.lift-chair { transform: translate(60px, 10px); animation: lift-ride 2.6s linear infinite; }
+.lift-swing { transform-box: fill-box; transform-origin: 30% 0; animation: lift-swing 1.3s ease-in-out infinite alternate; }
+
+/* Slow snow over the home picture: behind the text, and taps go through it. */
+.hero > :not(.hero-art):not(.hero-sun):not(.snowfall) { position: relative; z-index: 1; }
+.snowfall { position: absolute; inset: 0; pointer-events: none; }
+.snowfall i { position: absolute; top: -8px; left: var(--x); width: var(--s); height: var(--s); border-radius: 50%; background: #fff; opacity: .8; will-change: transform; animation: snowfall var(--d) linear var(--t) infinite; }
+
+/* The vote closing: a short burst of snow, and the winning option lifts. */
+.burst { position: fixed; inset: 0; pointer-events: none; z-index: 40; overflow: hidden; }
+.burst i { position: absolute; left: 50%; top: 0; width: var(--s); height: var(--s); border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff 40%, #D6E9F2 100%); box-shadow: 0 0 0 1.5px rgba(31, 91, 168, .22), 0 2px 6px rgba(15, 31, 28, .18); opacity: 0; animation: burst 1.9s cubic-bezier(.2, .6, .4, 1) var(--t) both; }
+.card.won { border-color: #F29A6B; box-shadow: 0 0 0 1px #F29A6B, var(--shadow-2); animation: won .8s var(--ease) both; }
 
 /* ----- phones ----- */
 @media (max-width: 640px) {
@@ -385,20 +409,28 @@ table.compare .links { display: flex; flex-direction: column; align-items: flex-
 /* ----- motion ----- */
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @keyframes pop { 0% { transform: scale(.94); } 60% { transform: scale(1.03); } 100% { transform: scale(1); } }
-@keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes dock-in { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
 @keyframes sun { from { transform: translateY(6px) scale(.96); } to { transform: translateY(-4px) scale(1.04); } }
 @keyframes vt-out { to { opacity: 0; transform: translateY(-6px); } }
 @keyframes vt-in { from { opacity: 0; } }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes ski-bob { from { transform: rotate(6deg) translateY(0); } to { transform: rotate(4deg) translateY(-1.5px); } }
+@keyframes puff { 0% { opacity: .9; transform: translate(0, 0) scale(.6); } 100% { opacity: 0; transform: translate(-14px, -6px) scale(1.4); } }
+@keyframes lift-ride { 0% { opacity: 0; transform: translate(-8px, 16.7px); } 12% { opacity: 1; } 88% { opacity: 1; } 100% { opacity: 0; transform: translate(128px, 3.3px); } }
+@keyframes lift-swing { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+@keyframes snowfall { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(22px, 460px, 0); } }
+@keyframes burst { 0% { opacity: 0; transform: translate(0, -10px) scale(.4); } 12% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; transform: translate(calc(var(--x) + var(--dx)), var(--y)) scale(1); } }
+@keyframes won { 0% { transform: none; } 55% { transform: translateY(-8px) scale(1.01); } 100% { transform: translateY(-4px); } }
 
 /* Each block of a page rises into place, one after the other. */
-.page > *:not(.dock):not(.deal-grid) { animation: rise .5s var(--ease) both; }
+.page > *:not(.dock):not(.deal-grid):not(.won):not(.burst) { animation: rise .5s var(--ease) both; }
 .page > *:nth-child(2) { animation-delay: 50ms; }
 .page > *:nth-child(3) { animation-delay: 100ms; }
 .page > *:nth-child(4) { animation-delay: 150ms; }
 .page > *:nth-child(5) { animation-delay: 200ms; }
 .page > *:nth-child(n+6) { animation-delay: 240ms; }
-.deal-grid > * { animation: rise .5s var(--ease) both; animation-delay: calc(var(--i, 0) * 45ms); }
+/* A deal card rises in once, when it first shows; new cards in one batch follow each other lightly. */
+.deal.arrive { animation: arrive .45s var(--ease) both; animation-delay: calc(var(--i, 0) * 50ms); }
 
 /* Moving between pages: the old page lifts away and the new one rises in; the top bar stays put. */
 @supports (view-transition-name: none) {
@@ -410,4 +442,6 @@ table.compare .links { display: flex; flex-direction: column; align-items: flex-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .snowfall, .burst, .ski-puffs { display: none; }
+  .card.won { transform: none; }
 }
