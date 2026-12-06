@@ -276,7 +276,8 @@ export async function loadDeals(id: string, search = true): Promise<void> {
       for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0 && current(); round++) {
         show(await patient(() => api<DealsView>(`${path}/refresh?deals=0${who}`, { method: 'POST', key })));
         stale = true;
-        if (round % DEALS_EVERY === DEALS_EVERY - 1) {
+        // While the list is still empty, fetch as soon as any site has offers: the first deals should not wait six rounds.
+        if (round % DEALS_EVERY === DEALS_EVERY - 1 || (view.deals.length === 0 && view.sources.some((x) => x.offers > 0))) {
           await fetchDeals();
           stale = false;
         }
