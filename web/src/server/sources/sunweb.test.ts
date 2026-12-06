@@ -33,6 +33,16 @@ describe('sunweb', () => {
     expect(slopeFrom(['Slopes just 200m away'])).toEqual({ liftM: 200, slopeText: 'Slopes just 200m away' });
     expect(slopeFrom(['Ski-in/ski-out for maximum skiing convenience']).liftM).toBe(0);
     expect(slopeFrom(undefined)).toEqual({});
+    // On the slopes themselves is ski-in, ski-out; time, a walk or a stated distance is not.
+    for (const on of ['On the slopes', 'Directly on the slopes', 'Directly by the piste', 'Right by the ski slopes', 'Next to the piste and the ski lift',
+      'Directly on the Combe de Thorens slopes', 'Perfect location on the slopes', 'Top location right by the slopes', 'Head straight onto the slopes in the morning']) {
+      expect([on, slopeFrom(['Spa facilities', on]).liftM]).toEqual([on, 0]);
+    }
+    for (const off of ['Close to the slopes', "You'll be on the slopes in no time", 'Walking distance from the slopes', 'A short walk from the slopes',
+      'Ski lift around the corner', 'Very centrally located near slopes and lifts', 'Close to the ski lift']) {
+      expect([off, slopeFrom([off]).liftM]).toEqual([off, undefined]);
+    }
+    expect(slopeFrom(['By the slopes', 'Just 150m from the ski lift']).liftM).toBe(150);
   });
 
   it('returns [] for a resort it does not sell', async () => {
