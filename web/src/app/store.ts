@@ -213,20 +213,23 @@ export async function loadDeals(id: string, search = true): Promise<void> {
   try {
     // The deals come one start date at a time: each request stays small, and the list fills as they arrive.
     const byStart = new Map<string, Deal[]>();
+    const hiddenByStart = new Map<string, NonNullable<DealsView['hidden']>>();
     let view = await patient(() => api<DealsView>(`${path}?deals=0`, { key }));
     const show = (progress: DealsView) => {
-      view = { ...progress, deals: orderDeals([...byStart.values()].flat(), progress.skiFirst) };
+      const hidden = new Map([...hiddenByStart.values()].flat().map((h) => [h.id, h]));
+      view = { ...progress, deals: orderDeals([...byStart.values()].flat(), progress.skiFirst), hidden: [...hidden.values()] };
       setDeals(id, view);
     };
     const fetchDeals = async () => {
       for (const start of view.starts) {
         const part = await patient(() => api<DealsView>(`${path}?start=${start}`, { key }));
         byStart.set(start, part.deals);
+        hiddenByStart.set(start, part.hidden ?? []);
         show(part);
       }
     };
     const before = state.deals[id];
-    if (before) setDeals(id, { ...view, deals: before.deals });
+    if (before) setDeals(id, { ...view, deals: before.deals, hidden: before.hidden });
     await fetchDeals();
     if (view.starts.length === 0) show(view);
     if (!search || searching.has(id)) return;

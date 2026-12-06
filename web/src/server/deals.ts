@@ -6,10 +6,10 @@
  * Searches run in small batches so one request stays well inside Cloudflare's limits; the
  * browser keeps asking for the next batch until nothing is pending.
  */
-import type { IsoDate, Party } from '../lib';
+import { isComplete, type IsoDate, type Party } from '../lib';
 import { candidateStarts, type Deal, type DealsView } from '../app/deals';
 import { RESORTS } from '../app/resorts';
-import { assembleDeals, type Batch, type SourceMeta } from './assemble';
+import { assembleDeals, hiddenStays, type Batch, type SourceMeta } from './assemble';
 import { FALLBACK_RATES, fetchRates, type RatesInfo } from './sources/fx';
 import { RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceLimits, type SourceOffer } from './sources/types';
 
@@ -47,8 +47,17 @@ interface Job {
   q: SearchQuery;
 }
 
-/** Prices are per person for two sharing, the way most sites quote them. */
+/** Prices are per person for two sharing, the way most sites quote them, until more members fill in. */
 export const PEOPLE = 2;
+const MAX_GROUP = 12;
+
+/**
+ * How many people the stays are searched and priced for: the members who filled in their dates
+ * and budget, never fewer than two.
+ */
+export function groupOf(party: Party): number {
+  return Math.min(MAX_GROUP, Math.max(PEOPLE, [...party.members.values()].filter(isComplete).length));
+}
 const FRESH_MS = 12 * 3600_000; // a good answer is reused for 12 hours
 const RETRY_MS = 20 * 60_000; // a failed search is tried again after 20 minutes
 const FX_KEY = 'fx';
@@ -59,7 +68,7 @@ function jobsFor(party: Party, sources: readonly Source[]): { jobs: Job[]; start
   const s = party.settings;
   const starts = candidateStarts(party);
   const resorts = RESORTS.filter((r) => !s.destinationCountries.length || s.destinationCountries.includes(r.country));
-  const group = Math.min(8, Math.max(PEOPLE, party.members.size));
+  const group = groupOf(party);
   const jobs = new Map<string, Job>();
   for (const start of starts) {
     for (const source of sources) {
@@ -72,8 +81,9 @@ function jobsFor(party: Party, sources: readonly Source[]): { jobs: Job[]; start
         if (!source.resorts.includes(r.id)) continue;
         // One flight search per airport serves every resort that airport feeds.
         const place = flightsOnly ? `air:${RESORT_AIRPORT[r.id]}` : r.id;
-        // A transfer is a whole vehicle, so it is priced for the group that will share it.
-        const adults = transferOnly ? group : PEOPLE;
+        // A stay has to hold the whole group, and a transfer is a vehicle the group shares (up to 8).
+        // Flights, lift passes and gear are per person, so they stay on the search every Party shares.
+        const adults = source.supplies.includes('lodging') ? group : transferOnly ? Math.min(8, group) : PEOPLE;
         const key = [source.id, place, start, s.tripNights, adults, s.departureAirport].join('|');
         if (!jobs.has(key)) {
           jobs.set(key, { key, source, q: { resortId: r.id, start, nights: s.tripNights, adults, from: s.departureAirport } });
@@ -320,14 +330,15 @@ export async function dealsView(party: Party, deps: DealDeps, want: Which = true
   const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
     [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
   return {
-    deals: want ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta, Math.min(8, Math.max(PEOPLE, party.members.size))) : [],
+    deals: want ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta, Math.min(8, groupOf(party))) : [],
+    hidden: want ? hiddenStays(party.settings, batches, meta) : [],
     starts,
     skiFirst: party.settings.skiInSkiOut !== false,
     jobs: count,
     sources: [...perSource.values()],
     rates: { date: rates.date, perUnit: rates.perUnit, fallback: rates.fallback },
-    people: PEOPLE,
-    group: Math.min(8, Math.max(PEOPLE, party.members.size)),
+    people: groupOf(party),
+    group: Math.min(8, groupOf(party)),
     fetchedAt: newest,
   };
 }

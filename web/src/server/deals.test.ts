@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Party, priceRange } from '../lib';
 import { collectNext, collectResult, dealsView, findDeal, MemoryCache, refreshDeals, type DealDeps } from './deals';
 import { fake, fakeSources } from './fakes';
+import type { Source } from './sources/types';
 
 const RATES = { amount: 1, base: 'EUR', date: '2026-12-04', rates: { ILS: 4, GBP: 0.8, USD: 1, CHF: 1 } };
 
@@ -139,6 +140,56 @@ describe('live deals', () => {
     const sun = v.deals.find((d) => d.offer.source === 'sunweb')!;
     expect(sun.parts[0]).toMatchObject({ label: 'Flight', included: false, estimate: true, price: 1320, source: 'Estimate' });
     expect(v.deals.find((d) => d.offer.source === 'clubmed')!.parts[0]!.included).toBe(true);
+  });
+});
+
+describe('room for the group', () => {
+  const fillIn = (party: Party, n: number) => {
+    for (let i = 0; i < n; i++) {
+      const id = i === 0 ? 'a' : `m${i}`;
+      if (i > 0) party.join(id, `Member ${i}`);
+      party.setDates(id, 'blacklist', []);
+      party.pickPriceRanges(id, [0]);
+    }
+  };
+
+  it('searches stays for the members who filled in, never fewer than two, and flights for two', async () => {
+    const { party, run, sources } = setup();
+    party.join('late', 'Has not filled in');
+    const calls = (id: string) => [...new Set(sources.find((s) => s.id === id)!.calls.map((q) => q.adults))];
+    let v = await run();
+    expect([v.people, calls('residence'), calls('sunweb'), calls('flights')]).toEqual([2, [2], [2], [2]]);
+
+    fillIn(party, 5);
+    v = await run();
+    expect(v.people).toBe(5);
+    expect(v.group).toBe(5);
+    expect([calls('residence'), calls('sunweb'), calls('clubmed'), calls('flights'), calls('pass')]).toEqual([[2, 5], [2, 5], [2, 5], [2], [2]]);
+    // The transfer estimate is now the larger vehicle split by 5: 1,430 EUR / 5 x 4.
+    const sun = v.deals.find((d) => d.offer.source === 'sunweb' && d.resort.id === 'val-thorens')!;
+    expect(sun.parts.find((p) => p.label === 'Transfer')!.price).toBe(1140);
+  });
+
+  it('leaves out a stay the site shows has no room, lists it as hidden with the reason, and passes on how the group fits', async () => {
+    const { party, deps, run } = setup();
+    const small: Source = {
+      id: 'flats', name: 'Flats', website: 'flats.example', resorts: ['val-thorens'], supplies: ['lodging'],
+      async search(q) {
+        const base = { source: 'flats', resortId: q.resortId, start: q.start, nights: q.nights, lodging: 'apartment', includes: ['lodging' as const], currency: 'EUR' as const, url: 'https://flats.example/x' };
+        return [
+          { ...base, ref: 'big', title: 'Big flat', pricePerPerson: 300, room: { checked: true, text: 'one apartment that sleeps 6.' } },
+          { ...base, ref: 'tiny', title: 'Tiny flat', pricePerPerson: 100, noRoom: 'Apartment sleeps 4' },
+        ];
+      },
+    };
+    deps.sources = [...deps.sources, small];
+    fillIn(party, 5);
+    const v = await run();
+    const flats = v.deals.filter((d) => d.offer.source === 'flats');
+    expect(flats.map((d) => [d.offer.title, d.offer.room])).toEqual([['Big flat', { checked: true, text: 'one apartment that sleeps 6.' }]]);
+    expect(v.hidden).toEqual([{ id: 'flats~tiny~20270213', title: 'Tiny flat', resort: 'Val Thorens', site: 'Flats', start: '2027-02-13', end: '2027-02-20', why: 'Apartment sleeps 4' }]);
+    // One start date at a time carries its own hidden stays.
+    expect((await dealsView(party, deps, '2027-02-13')).hidden).toHaveLength(1);
   });
 });
 

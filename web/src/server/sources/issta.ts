@@ -106,6 +106,7 @@ function parseResults(html: string, q: SearchQuery): SourceOffer[] {
       currency,
       url: u.toString(),
       note: `flight from Tel Aviv${airline ? ` with ${airline}` : ''}, 23 kg bag, transfers and lift pass included`,
+      room: { checked: true, text: `Issta priced this stay for ${q.adults} travelling together.` },
     });
   }
   return out;

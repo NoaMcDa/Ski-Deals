@@ -39,11 +39,12 @@ describe('pierre-vacances', () => {
     );
   });
 
-  it('drops apartments too small for the party', async () => {
+  it('reports apartments too small for the party as having no room, after the ones that fit', async () => {
     const ctx = replay([PAGE, { match: 'master-search-api', body }]);
     const offers = await source.search({ ...q, adults: 5 }, ctx);
-    expect(offers.map((o) => o.ref)).toEqual(['VTM25', 'VTL25']);
+    expect(offers.map((o) => [o.ref, o.noRoom])).toEqual([['VTM25', undefined], ['VTL25', undefined], ['VTK24NR', 'Apartment sleeps 4']]);
     expect(offers[0]!.pricePerPerson).toBe(592.2);
+    expect(offers[0]!.room).toEqual({ checked: true, text: 'one apartment that sleeps 5.' });
   });
 
   it('returns [] for a resort it does not sell or a midweek start, without asking the site', async () => {

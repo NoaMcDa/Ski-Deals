@@ -49,6 +49,19 @@ export interface DealOffer {
   url: string;
   quote?: Quote; // what the site quoted for the package or lodging
   note?: string;
+  /** How the group fits: `checked` is false when the site could not be asked about that many people. */
+  room?: { checked: boolean; text: string };
+}
+
+/** A stay a site showed to have no room for the group, with the reason in a few words. */
+export interface HiddenStay {
+  id: string;
+  title: string;
+  resort: string;
+  site: string;
+  start: IsoDate;
+  end: IsoDate;
+  why: string;
 }
 
 export interface Deal {
@@ -72,6 +85,8 @@ export interface Deal {
 /** What the server answers for a Party's deals, with how far the search has got. */
 export interface DealsView {
   deals: Deal[];
+  /** Stays left out because the site showed there is no room for the group. */
+  hidden?: HiddenStay[];
   /** The start dates searched. The browser asks for the deals of one start date at a time. */
   starts: IsoDate[];
   /** Whether ski-in, ski-out deals come first. */
@@ -87,9 +102,9 @@ export interface DealsView {
   }[];
   /** Shekels per unit of each currency, and the day they are from. */
   rates: { date: string; perUnit: Record<string, number>; fallback: boolean };
-  /** Prices are per person for this many sharing. */
+  /** Stays are searched and priced for this many: the members who filled in, never fewer than 2. */
   people: number;
-  /** The transfer is one vehicle shared by this many (the Party's members, 2 to 8). */
+  /** The transfer is one vehicle shared by this many (the same people, up to 8). */
   group: number;
   /** When the newest price was fetched. */
   fetchedAt: string | null;
@@ -183,6 +198,7 @@ export function dealMarkdown(d: Deal, view: { rates: { date: string; perUnit: Re
   lines.push(`- **Stay:** ${d.offer.lodging}`);
   lines.push(`- **Slopes:** ${liftText(d, d.website)}`);
   lines.push(`- **Priced for:** ${view.people} people sharing; the transfer is split by ${view.group}`);
+  if (d.offer.room) lines.push(`- **Room for ${view.people}:** ${d.offer.room.checked ? '' : 'not checked. '}${d.offer.room.text}`);
   if (d.badges.length) lines.push(`- **Marked as:** ${d.badges.join(', ')}`);
   lines.push('', '## Price per person', '', '| Part | Price | From | Notes |', '| --- | ---: | --- | --- |');
   if (d.isPackage) lines.push(`| Package (${includedText(d)}) | ${shekels(d.base)} | ${cell(d.name)} | ${cell(rate(d.offer.quote))} |`);

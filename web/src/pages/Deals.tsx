@@ -1,6 +1,6 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { addDays } from '../lib';
+import { addDays, isComplete } from '../lib';
 import { ils, long, span, weekdayMon0 } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
@@ -157,6 +157,19 @@ function NoCommonDate() {
 const PAGE = 24;
 
 const WEEKDAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+/** Whether the group fits in the stay, in the site's terms; amber when the site could not be asked. */
+function RoomLine({ room, people }: { room: NonNullable<Deal['offer']['room']>; people: number }) {
+  return (
+    <div className={`fit ${room.checked ? 'ok' : 'unknown'}`}>
+      <span className="dot" aria-hidden="true">{room.checked ? '✓' : '?'}</span>
+      <span>
+        <b>{room.checked ? `Room for all ${people}:` : `Room for ${people} not checked.`}</b> {room.text}
+        {!room.checked && ' Ask the site before the vote.'}
+      </span>
+    </div>
+  );
+}
+
 const datesLabel = (d: Deal) => `${WEEKDAY[weekdayMon0(d.start)]} ${span(d.start, d.end)}`;
 
 /** One stay: its card shows the chosen date's deal, with the other dates as choices. */
@@ -234,6 +247,7 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
           <div className="price-sub">per person, all in</div>
         </div>
       </div>
+      {d.offer.room && <RoomLine room={d.offer.room} people={view?.people ?? 2} />}
       {rooms}
       {stay.options.length > 1 && (
         <div className="dates">
@@ -355,6 +369,8 @@ export default function Deals() {
     return { shown, stays, cards: [...by.entries()] };
   }, [all, start, site, filter, sort, resort, layout]);
   const span2 = sharedSpan(shared);
+  const filled = [...party.members.values()].filter(isComplete).length;
+  const hidden = view?.hidden ?? [];
   const nCmp = compare.length;
   const withOffers = view?.sources.filter((x) => x.offers > 0).length ?? 0;
   const rates = view?.rates.perUnit ?? {};
@@ -367,9 +383,13 @@ export default function Deals() {
         <div className="stack-4">
           <div className="eyebrow">Deals for {s.title}</div>
           <h1>{cards.length} {cards.length === 1 ? 'stay' : 'stays'}</h1>
-          {view && <p className="help">{shown.length} {shown.length === 1 ? 'deal' : 'deals'} over {starts.length} {starts.length === 1 ? 'start date' : 'start dates'}. Each card is one place to stay; its dates are choices inside the card.</p>}
+          {view && <p className="help">{shown.length} {shown.length === 1 ? 'deal' : 'deals'} over {starts.length} {starts.length === 1 ? 'start date' : 'start dates'}. Each card is one place to stay; its dates are choices inside the card.{' '}
+            {filled >= 2
+              ? <>Stays are searched and priced for the <b>{view.people} people who filled in their dates</b>.</>
+              : <>Stays are priced for 2 sharing until more members fill in their dates.</>}</p>}
         </div>
         <div className="wrap" style={{ gap: 6 }}>
+          {view && <span className="pill light group">Group of {view.people}</span>}
           <span className="pill light">{s.tripNights} nights</span>
           <span className="pill light">From {s.departureAirport === 'TLV' ? 'Tel Aviv' : s.departureAirport}</span>
           <span className="pill light">{s.destinationCountries.length ? s.destinationCountries.join(', ') : 'Anywhere in Europe'}</span>
@@ -439,6 +459,21 @@ export default function Deals() {
                 const st = siteStatus(x);
                 return <li key={x.id} className={st.bad ? 'bad' : undefined}><span>{x.name}</span><span>{st.text}</span></li>;
               })}
+            </ul>
+          </details>
+        )}
+        {view && hidden.length > 0 && (
+          <details className="sites hidden-stays">
+            <summary>{hidden.length} {hidden.length === 1 ? 'stay is' : 'stays are'} hidden: no room for {view.people}</summary>
+            <p className="small muted">Listed where a site says why. Sites that only answer with what fits simply leave the rest out.</p>
+            <ul>
+              {hidden.map((h) => (
+                <li key={h.id}>
+                  <span className="t">{h.title}</span>
+                  <span className="w">{h.resort} · {h.site} · {span(h.start, h.end)}</span>
+                  <span className="why">{h.why}</span>
+                </li>
+              ))}
             </ul>
           </details>
         )}

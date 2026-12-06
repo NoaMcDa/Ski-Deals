@@ -10,6 +10,9 @@
  * Price: cache.price.promo, the price the site shows, in EUR, for the whole apartment or room for
  * the stay (the same number comes back for 1, 2 or 4 adults), on the flexible fare. Lodging only:
  * breakfast and restaurant are paid extras, tourist tax is extra. We divide by q.adults.
+ * A unit that sleeps fewer than q.adults: an apartment or studio is reported as having no room;
+ * a hotel room is priced as the number of rooms the party needs, marked as not checked, because
+ * the search does not say how many rooms are free.
  * Ski weeks run Saturday to Saturday; a Friday or Sunday start is moved to the Saturday.
  */
 import { addDays, daysBetween } from '../../lib';
@@ -87,7 +90,6 @@ function toOffer(it: Item, q: SearchQuery): SourceOffer | null {
   const c = it.cache;
   const total = c.price.promo?.raw ?? c.price.original?.raw;
   if (!total || !(total > 0) || !c.housingCode) return null;
-  if (Number(c.maxPersons) && Number(c.maxPersons) < q.adults) return null;
   // A meal plan in the price would make this more than lodging; skip those few.
   if ((it.picto ?? []).some((p) => BOARD.has(p.code) && p.paying === '0')) return null;
   if (q.resortId === 'grandvalira' && !GRANDVALIRA_TOWNS.test(it.city?.name ?? '')) return null;
@@ -95,6 +97,10 @@ function toOffer(it: Item, q: SearchQuery): SourceOffer | null {
   const kind = hotel ? 'hotel room' : /studio/i.test(it.housing.housingType?.name ?? '') ? 'studio' : 'apartment';
   const fare = it.brandedFares?.find((f) => f.code === c.bfCode);
   const flex = Number(fare?.flexDate);
+  const sleeps = Number(c.maxPersons) || 0;
+  const small = sleeps > 0 && sleeps < q.adults;
+  const rooms = small && hotel ? Math.ceil(q.adults / sleeps) : 1;
+  const party = Math.round(total * rooms * 100) / 100;
   return {
     source: ID,
     ref: c.housingCode,
@@ -104,12 +110,17 @@ function toOffer(it: Item, q: SearchQuery): SourceOffer | null {
     title: it.offer.longName || it.offer.name,
     lodging: `${kind}, sleeps ${c.maxPersons}${hotel ? ', room only' : ''}`,
     includes: ['lodging'],
-    pricePerPerson: Math.round((total / q.adults) * 100) / 100, partyPrice: total,
+    pricePerPerson: Math.round((party / q.adults) * 100) / 100, partyPrice: party,
     currency: 'EUR',
     url: `${SITE}/fr-fr/${it.offer.url}${it.offer.uri.replace(/nba=\d+/, `nba=${q.adults}`)}`,
     liftM: (it.picto ?? []).some((p) => p.code === 'SKIPIED') ? 0 : undefined,
     cancelText: fare?.code === 'BASIC' ? 'non-refundable' : flex > 0 ? `free cancellation until ${flex} days before` : undefined,
-    note: `Price for the whole ${kind} (${it.housing.name}), shared by ${q.adults}. Tourist tax extra.`,
+    note: rooms > 1
+      ? `Price of ${rooms} hotel rooms (${it.housing.name}, ${total} each), shared by ${q.adults}. Tourist tax extra.`
+      : `Price for the whole ${kind} (${it.housing.name}), shared by ${q.adults}. Tourist tax extra.`,
+    ...(small && !hotel ? { noRoom: `${kind[0]!.toUpperCase()}${kind.slice(1)} sleeps ${sleeps}` }
+      : rooms > 1 ? { room: { checked: false, text: `It takes ${rooms} rooms that sleep ${sleeps} each, and Pierre & Vacances does not say how many are free.` } }
+      : sleeps ? { room: { checked: true, text: `one ${kind} that sleeps ${sleeps}.` } } : {}),
   };
 }
 
@@ -155,7 +166,8 @@ const source: Source = {
       seen.add(o.ref);
       offers.push(o);
     }
-    return offers.sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);
+    offers.sort((a, b) => a.pricePerPerson - b.pricePerPerson);
+    return [...offers.filter((o) => !o.noRoom).slice(0, 12), ...offers.filter((o) => o.noRoom).slice(0, 12)];
   },
 };
 

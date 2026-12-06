@@ -21,8 +21,11 @@ describe('ucpa', () => {
     expect(decodeURIComponent(ctx.calls[0]!.url)).toContain('"destination_center":["val-thorens"]');
   });
 
-  it('skips dates with fewer places than adults', async () => {
-    expect(await source.search({ ...q, adults: 2 }, replay(recs))).toEqual([]);
+  it('says how many places are left, and reports a date with fewer places than adults as having no room', async () => {
+    const [one] = await source.search(q, replay(recs));
+    expect(one!.room).toEqual({ checked: true, text: 'UCPA has 1 place left.' });
+    const two = await source.search({ ...q, adults: 2 }, replay(recs));
+    expect(two.map((o) => [o.ref, o.noRoom, o.room])).toEqual([['product_rdd_2828:2027-02-14', '1 place left, 2 needed', undefined]]);
   });
 
   it('returns [] for a resort it does not sell', async () => {

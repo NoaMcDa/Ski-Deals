@@ -75,6 +75,23 @@ export interface SourceOffer {
   cancelText?: string;
   /** Anything a reader must know about this price, e.g. "from price for the season". */
   note?: string;
+  /**
+   * How the people of the search (`adults`) fit in this stay. `checked` is true when the site itself
+   * answered for that many people (it priced the unit or rooms for them, or counted the places left),
+   * and false when the site cannot be asked, so a reader knows to check before booking.
+   */
+  room?: RoomFit;
+  /**
+   * Set when the site shows there is no room for the people of the search: why, in a few words
+   * ("Apartment sleeps 4"). Such an offer is never a deal; it is listed among the hidden stays.
+   */
+  noRoom?: string;
+}
+
+export interface RoomFit {
+  checked: boolean;
+  /** The rest of a sentence that starts "Room for all 5:" or "Room for 5 not checked." */
+  text: string;
 }
 
 export interface SourceContext {
