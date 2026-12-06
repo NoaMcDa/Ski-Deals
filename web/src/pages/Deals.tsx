@@ -298,7 +298,7 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
 export default function Deals() {
   const { id, party, error, compare } = useParty();
   const s = party.settings;
-  const starts = useMemo(() => [...candidateStarts(party)].sort(), [party]);
+  const searched = useMemo(() => candidateStarts(party), [party]);
   const [start, setStart] = useState<string>('all');
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<DealSort>('recommended');
@@ -310,6 +310,9 @@ export default function Deals() {
   }, []);
   const shared = party.sharedPriceRanges();
   const { view, error: dealsError, reload } = useDeals(true);
+  // A site may only sell a neighbouring changeover day (a Sunday for a Saturday search), so the menu
+  // lists the start days the deals really have as well as the ones that were searched.
+  const starts = useMemo(() => [...new Set([...searched, ...(view?.deals ?? []).map((d) => d.start)])].sort(), [searched, view]);
   const all = view?.deals ?? [];
   const jobs = view?.jobs;
   const failing = view?.sources.filter((x) => x.failed > 0 && !x.pausedUntil) ?? [];
@@ -371,7 +374,7 @@ export default function Deals() {
           {starts.length > 1 && (
             <label className="sort">Dates
               <select value={start} onChange={(e) => { setStart(e.target.value); setLimit(PAGE); }}>
-                <option value="all">All dates ({starts.length} possible start days)</option>
+                <option value="all">All dates ({starts.length} start days)</option>
                 {starts.map((d) => <option key={d} value={d}>{WEEKDAY[weekdayMon0(d)]} {span(d, addDays(d, s.tripNights))}</option>)}
               </select>
             </label>
