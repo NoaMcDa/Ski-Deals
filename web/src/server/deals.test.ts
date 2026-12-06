@@ -361,15 +361,19 @@ describe('an off-site source', () => {
     expect(next.job).toMatchObject({ q: { resortId: 'val-thorens' } });
     expect(next.job!.url).toBeUndefined();
     const good = { source: 'someone-else', ref: 'a1', resortId: 'val-thorens', start: next.job!.q.start, nights: 7, title: 'Flat for 4', lodging: 'apartment',
-      includes: ['lodging'], pricePerPerson: 400, currency: 'EUR', url: 'https://away.example/a1' };
+      includes: ['lodging'], pricePerPerson: 400, currency: 'EUR', url: 'https://away.example/a1', room: { checked: true, text: 'one apartment that sleeps 4.' } };
     const saved = await collectResult('away', { key: next.job!.key, offers: [
       good, { ...good, ref: 'a2', resortId: 'tignes' }, { ...good, ref: 'a3', pricePerPerson: -5 }, { ...good, ref: 'a4', url: 'javascript:alert(1)' },
-      { ...good, ref: 'a5', includes: ['everything'] }, 'junk', null] }, s.deps);
-    expect(saved).toMatchObject({ stored: true, offers: 1 });
+      { ...good, ref: 'a5', includes: ['everything'] }, 'junk', null,
+      { ...good, ref: 'a6', title: 'Studio', room: undefined, noRoom: 'Studio sleeps 1' }] }, s.deps);
+    expect(saved).toMatchObject({ stored: true, offers: 2 });
 
     v = await dealsView(s.party, s.deps);
-    expect(v.sources.find((x) => x.id === 'away')).toMatchObject({ done: 1, deferred: 0, offers: 1 });
-    expect(v.deals.some((d) => d.offer.source === 'away' && d.offer.title === 'Flat for 4')).toBe(true); // filed under the real source id
+    expect(v.sources.find((x) => x.id === 'away')).toMatchObject({ done: 1, deferred: 0, offers: 2 });
+    const flat = v.deals.filter((d) => d.offer.source === 'away'); // filed under the real source id
+    // What the collector said about room is kept: the flat carries its room line, and the studio is hidden with its reason.
+    expect(flat.map((d) => [d.offer.title, d.offer.room])).toEqual([['Flat for 4', { checked: true, text: 'one apartment that sleeps 4.' }]]);
+    expect(v.hidden!.map((h) => [h.title, h.why])).toEqual([['Studio', 'Studio sleeps 1']]);
   });
 });
 

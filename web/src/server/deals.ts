@@ -498,7 +498,8 @@ const text = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, ma
 /** Offers posted by the off-site collector: keep only well-formed ones for the resort that was asked. */
 function cleanOffers(raw: unknown, source: Source, q: SearchQuery): SourceOffer[] {
   const out: SourceOffer[] = [];
-  for (const x of Array.isArray(raw) ? raw.slice(0, 12) : []) {
+  // A source lists up to 12 offers that fit the group and up to 12 it found too small.
+  for (const x of Array.isArray(raw) ? raw.slice(0, 24) : []) {
     const o = x as Partial<SourceOffer> | null;
     if (!o || o.resortId !== q.resortId || typeof o.pricePerPerson !== 'number' || !(o.pricePerPerson > 0) || o.pricePerPerson > 1e6) continue;
     if (!CURRENCIES.includes(String(o.currency)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(o.start)) || !Number.isInteger(o.nights)) continue;
@@ -510,6 +511,9 @@ function cleanOffers(raw: unknown, source: Source, q: SearchQuery): SourceOffer[
       includes, pricePerPerson: o.pricePerPerson, currency: o.currency!, url,
       ...(text(o.lodging, 80) ? { lodging: text(o.lodging, 80) } : {}), ...(typeof o.liftM === 'number' ? { liftM: o.liftM } : {}),
       ...(text(o.cancelText, 200) ? { cancelText: text(o.cancelText, 200) } : {}), ...(text(o.note, 300) ? { note: text(o.note, 300) } : {}),
+      // How the group fits, or why it does not: without these the card has no room line and a stay that is too small is shown.
+      ...(o.room && typeof o.room.checked === 'boolean' && text(o.room.text, 200) ? { room: { checked: o.room.checked, text: text(o.room.text, 200) } } : {}),
+      ...(text(o.noRoom, 120) ? { noRoom: text(o.noRoom, 120) } : {}),
     });
   }
   return out;
