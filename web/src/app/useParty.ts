@@ -1,7 +1,7 @@
 import { useParams } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Action } from '../server/api';
-import { act as send, ApiError, loadDeals, partyOf, useAppState } from './store';
+import { act as send, ApiError, loadDeals, partyOf, useAppState, whoOf } from './store';
 
 /**
  * The Party in the URL as this browser's member sees it, and a safe way to change it.
@@ -14,6 +14,10 @@ export function useParty() {
   const party = partyOf(view)!;
   const me = party.members.get(view.me!.memberId)!;
   const isAdmin = view.isAdmin;
+  // The admin's "who is going" filter: `scope` is the Party as if only those members were going.
+  const whoTag = whoOf(id)?.join(',') ?? '';
+  const who = useMemo(() => (whoTag ? whoTag.split(',') : null), [whoTag]);
+  const scope = useMemo(() => (who ? party.only(who) : party), [party, who]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,7 +39,7 @@ export function useParty() {
     }
   }
 
-  return { id, view, party, me, isAdmin, act, busy, error, setError, compare: state.compare[id] ?? [] };
+  return { id, view, party, scope, who, me, isAdmin, act, busy, error, setError, compare: state.compare[id] ?? [] };
 }
 
 /** The Party's live deals. Loads them on first use; with `search`, also runs any searches still pending. */

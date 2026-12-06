@@ -4,7 +4,7 @@
  * plus the deals it picked to compare.
  */
 import { useSyncExternalStore } from 'react';
-import type { Party, PartySettings } from '../lib';
+import { isComplete, type Party, type PartySettings } from '../lib';
 import type { Action, PartyView } from '../server/api';
 import { orderDeals, type Deal, type DealsView } from './deals';
 import { deserialize } from './serialize';
@@ -20,6 +20,8 @@ interface Local {
   keys: Record<string, Access>;
   /** Party id -> deal ids picked for comparison (at most 3). */
   compare: Record<string, string[]>;
+  /** Party id -> the members the admin's "who is going" filter keeps. Missing means everyone. Kept on this browser only. */
+  who?: Record<string, string[]>;
 }
 
 interface State extends Local {
@@ -59,8 +61,8 @@ const listeners = new Set<() => void>();
 function commit(next: State) {
   state = next;
   try {
-    const { version, keys, compare } = state;
-    localStorage.setItem(KEY, JSON.stringify({ version, keys, compare }));
+    const { version, keys, compare, who } = state;
+    localStorage.setItem(KEY, JSON.stringify({ version, keys, compare, who }));
   } catch {
     // Storage blocked: keys last for this tab only.
   }
@@ -152,6 +154,9 @@ export async function joinParty(id: string, name: string): Promise<void> {
 }
 
 export async function act(id: string, action: Action): Promise<void> {
+  // A deal found with the "who is going" filter exists only for those members, so the server is told who.
+  const who = action.type === 'addOption' ? whoOf(id) : null;
+  if (who && action.type === 'addOption') action = { ...action, who };
   const view = await api<PartyView>(`parties/${encodeURIComponent(id)}/actions`, {
     method: 'POST',
     body: action,
@@ -178,6 +183,31 @@ export function toggleCompare(partyId: string, dealId: string): boolean {
 }
 
 // ----- live deals -----
+
+/**
+ * The "who is going" filter as it applies now, or null for everyone. It is the admin's alone, and
+ * holds only members who filled in: at least two of them, and fewer than all.
+ */
+export function whoOf(id: string): string[] | null {
+  const ids = state.who?.[id];
+  const view = state.views[id];
+  const party = view && partyOf(view);
+  if (!ids || !party || !view.isAdmin) return null;
+  const complete = [...party.members.values()].filter(isComplete).map((m) => m.id);
+  const keep = complete.filter((m) => ids.includes(m));
+  return keep.length >= 2 && keep.length < complete.length ? keep : null;
+}
+
+/** Sets or clears (null) the "who is going" filter, and loads the deals for it. */
+export function setWho(id: string, ids: string[] | null) {
+  const who = { ...state.who };
+  if (ids) who[id] = ids;
+  else delete who[id];
+  const deals = { ...state.deals };
+  delete deals[id];
+  commit({ ...state, who, deals });
+  void loadDeals(id, true);
+}
 
 function setDeals(id: string, view: DealsView) {
   const dealErrors = { ...state.dealErrors };
@@ -210,19 +240,26 @@ async function patient<T>(ask: () => Promise<T>): Promise<T> {
 export async function loadDeals(id: string, search = true): Promise<void> {
   const path = `parties/${encodeURIComponent(id)}/deals`;
   const key = state.keys[id]?.key;
+  // The filter this load is for. If the admin changes it meanwhile, this load stops showing its answers.
+  const tag = whoOf(id)?.join(',') ?? '';
+  const who = tag ? `&who=${encodeURIComponent(tag)}` : '';
+  const current = () => (whoOf(id)?.join(',') ?? '') === tag;
+  const loop = `${id}|${tag}`;
   try {
     // The deals come one start date at a time: each request stays small, and the list fills as they arrive.
     const byStart = new Map<string, Deal[]>();
     const hiddenByStart = new Map<string, NonNullable<DealsView['hidden']>>();
-    let view = await patient(() => api<DealsView>(`${path}?deals=0`, { key }));
+    let view = await patient(() => api<DealsView>(`${path}?deals=0${who}`, { key }));
     const show = (progress: DealsView) => {
+      if (!current()) return;
       const hidden = new Map([...hiddenByStart.values()].flat().map((h) => [h.id, h]));
       view = { ...progress, deals: orderDeals([...byStart.values()].flat(), progress.skiFirst), hidden: [...hidden.values()] };
       setDeals(id, view);
     };
     const fetchDeals = async () => {
       for (const start of view.starts) {
-        const part = await patient(() => api<DealsView>(`${path}?start=${start}`, { key }));
+        if (!current()) return;
+        const part = await patient(() => api<DealsView>(`${path}?start=${start}${who}`, { key }));
         byStart.set(start, part.deals);
         hiddenByStart.set(start, part.hidden ?? []);
         show(part);
@@ -232,21 +269,22 @@ export async function loadDeals(id: string, search = true): Promise<void> {
     if (before) setDeals(id, { ...view, deals: before.deals, hidden: before.hidden });
     await fetchDeals();
     if (view.starts.length === 0) show(view);
-    if (!search || searching.has(id)) return;
-    searching.add(id);
+    if (!search || searching.has(loop)) return;
+    searching.add(loop);
     try {
       let stale = false;
-      for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0; round++) {
-        show(await patient(() => api<DealsView>(`${path}/refresh?deals=0`, { method: 'POST', key })));
+      for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0 && current(); round++) {
+        show(await patient(() => api<DealsView>(`${path}/refresh?deals=0${who}`, { method: 'POST', key })));
         stale = true;
-        if (round % DEALS_EVERY === DEALS_EVERY - 1) {
+        // While the list is still empty, fetch as soon as any site has offers: the first deals should not wait six rounds.
+        if (round % DEALS_EVERY === DEALS_EVERY - 1 || (view.deals.length === 0 && view.sources.some((x) => x.offers > 0))) {
           await fetchDeals();
           stale = false;
         }
       }
       if (stale) await fetchDeals();
     } finally {
-      searching.delete(id);
+      searching.delete(loop);
     }
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
@@ -254,4 +292,4 @@ export async function loadDeals(id: string, search = true): Promise<void> {
   }
 }
 
-export const isSearching = (id: string) => searching.has(id);
+export const isSearching = (id: string) => searching.has(`${id}|${whoOf(id)?.join(',') ?? ''}`);

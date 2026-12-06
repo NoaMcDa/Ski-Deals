@@ -222,6 +222,20 @@ describe("when no date fits everyone", () => {
     expect(party.startOptions()[3]!.free.length).toBe(1);
   });
 
+  it("narrows to some members: dates, budget and size follow only them, and the Party is untouched", () => {
+    clash();
+    party.pickPriceRanges("gal", [1, 2]);
+    const two = party.only(["gal", "ben", "nobody"]);
+    expect([...two.members.keys()]).toEqual(["ben", "gal"]);
+    expect(two.possibleStartDates()).toEqual([D(8), D(9), D(10)]);
+    expect(two.bestStartDates()).toEqual([]);
+    // A pick counts for the cheaper ranges too, so the two share the first two ranges.
+    expect(two.sharedPriceRanges()).toEqual([RANGES[0], RANGES[1]]);
+    expect(two.adminId).toBe("admin");
+    expect(party.members.size).toBe(3);
+    expect(party.possibleStartDates()).toEqual([]);
+  });
+
   it("has nothing to offer when a date fits everyone, or nobody filled in", () => {
     expect(party.bestStartDates()).toEqual([]);
     fillEveryone();

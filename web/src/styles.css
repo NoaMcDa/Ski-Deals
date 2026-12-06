@@ -193,11 +193,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .swatch { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 
-.heat { height: 40px; border-radius: 9px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; border: 1px solid var(--field); background: var(--surface); }
+.heat { height: 40px; border-radius: 9px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; border: 1px solid transparent; padding: 0; color: var(--ink); font: inherit; background: color-mix(in oklab, var(--ok) calc(var(--p, 0) * 1%), var(--surface)); }
+button.heat { cursor: pointer; transition: transform .15s var(--ease); }
+button.heat:active { transform: scale(.92); }
+.heat.zero { border-color: var(--field); color: var(--muted); }
+.heat.dark { color: #fff; }
+.heat.picked { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
+.heat-scale { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.heat-scale .steps { display: flex; flex: 1; height: 14px; border-radius: 5px; overflow: hidden; border: 1px solid var(--field); }
+.heat-scale .steps i { flex: 1; background: color-mix(in oklab, var(--ok) calc(var(--p, 0) * 1%), var(--surface)); }
+.heat-day { display: flex; flex-direction: column; gap: 2px; background: var(--tile); border-radius: 11px; padding: 10px 12px; font-size: 14px; }
 .heat b { font-family: var(--display); font-size: 13px; }
 .heat span { font-size: 10px; }
-.heat.all { background: var(--ok); color: #fff; border-color: transparent; }
-.heat.most { background: var(--ok-mid); border-color: transparent; }
 .cal.compact { gap: 4px; }
 
 .bar-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) 48px; align-items: center; gap: 10px; font-size: 14px; }
@@ -327,6 +334,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .sites li span:last-child { color: var(--muted); text-align: right; }
 .sites li.bad span:last-child { color: var(--glow); }
 .hidden-stays p { margin: 0; padding: 0 14px 10px; }
+.more-filters { font-size: 14px; }
+.more-filters summary .applied { margin-left: auto; font-size: 13px; color: var(--ok); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more-filters .body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; border-top: 1px solid var(--line-soft); }
+.more-filters h3 { font-size: 14px; margin: 0; }
+.more-filters .help { margin: 0; }
+.more-filters .chip.off { border-style: dashed; color: var(--muted); background: transparent; cursor: default; }
+.more-filters .result { background: var(--ok-soft); color: var(--ok); border-radius: 11px; padding: 10px 12px; font-size: 13.5px; line-height: 1.45; }
+.more-filters .result.none { background: var(--glow-soft); color: var(--glow); }
+.more-filters .link { background: none; border: 0; padding: 4px 0; font-size: 13.5px; font-weight: 600; color: var(--ink); text-decoration: underline; align-self: flex-start; cursor: pointer; }
 .hidden-stays li { flex-direction: column; gap: 2px; padding: 10px 0; }
 .hidden-stays li .t { font-weight: 600; font-size: 14.5px; }
 .hidden-stays li .w { font-size: 12.5px; color: var(--muted); }
