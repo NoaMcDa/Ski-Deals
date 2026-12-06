@@ -241,8 +241,8 @@ function RoomLine({ room, people }: { room: NonNullable<Deal['offer']['room']>; 
 const datesLabel = (d: Deal) => `${WEEKDAY[weekdayMon0(d.start)]} ${span(d.start, d.end)}`;
 
 /** One stay: its card shows the chosen date's deal, with the other dates as choices. */
-/** How the list is laid out. Read from the address (?layout=compact,resorts,buildings) while the options are being compared. */
-interface Layout { compact: boolean; resorts: boolean; buildings: boolean }
+/** How the list is laid out. Read from the address (?layout=compact,buildings) while the options are being compared. */
+interface Layout { compact: boolean; buildings: boolean }
 
 /** "flight ₪1,020, transfer ₪1,640" for the parts a deal adds on top of its base. */
 const addedText = (d: Deal) => d.parts.filter((p) => !p.included).map((p) => `${p.label.toLowerCase()} ${ils(p.price)}${p.estimate ? ' est.' : ''}`).join(', ');
@@ -390,7 +390,7 @@ export default function Deals() {
   const [resort, setResort] = useState('all');
   const layout = useMemo<Layout>(() => {
     const on = new Set((new URLSearchParams(window.location.search).get('layout') ?? '').split(','));
-    return { compact: on.has('compact'), resorts: on.has('resorts'), buildings: on.has('buildings') };
+    return { compact: on.has('compact'), buildings: on.has('buildings') };
   }, []);
   const shared = party.sharedPriceRanges();
   const { view, error: dealsError, reload } = useDeals(true);
@@ -422,11 +422,14 @@ export default function Deals() {
     }
     return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [all, view]);
+  // A resort or site picked earlier may have no deals any more (other dates, another group): then it filters nothing.
+  const resortOn = resorts.some((r) => r.id === resort) ? resort : 'all';
+  const siteOn = sites.some((x) => x.id === site) ? site : 'all';
   const { shown, stays, cards } = useMemo(() => {
     const shown = sortDeals(all.filter((d) =>
-      (resort === 'all' || d.resort.id === resort) &&
+      (resortOn === 'all' || d.resort.id === resortOn) &&
       (start === 'all' || d.start === start) &&
-      (site === 'all' || d.offer.source === site) &&
+      (siteOn === 'all' || d.offer.source === siteOn) &&
       (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter))), sort);
     const stays = groupStays(shown);
     // One card per stay, or per building with its rooms inside.
@@ -436,7 +439,7 @@ export default function Deals() {
       by.set(k, [...(by.get(k) ?? []), x]);
     }
     return { shown, stays, cards: [...by.entries()] };
-  }, [all, start, site, filter, sort, resort, layout]);
+  }, [all, start, siteOn, filter, sort, resortOn, layout]);
   const span2 = sharedSpan(shared);
   const filled = [...wholeParty.members.values()].filter(isComplete).length;
   const hidden = view?.hidden ?? [];
@@ -484,15 +487,15 @@ export default function Deals() {
           )}
           {sites.length > 1 && (
             <label className="sort">Site
-              <select value={sites.some((x) => x.id === site) ? site : 'all'} onChange={(e) => { setSite(e.target.value); setLimit(PAGE); }}>
+              <select value={siteOn} onChange={(e) => { setSite(e.target.value); setLimit(PAGE); }}>
                 <option value="all">All sites ({sites.length})</option>
                 {sites.map((x) => <option key={x.id} value={x.id}>{x.name}: {x.n} {x.n === 1 ? 'deal' : 'deals'}</option>)}
               </select>
             </label>
           )}
-          {layout.resorts && resorts.length > 1 && (
-            <label className="sort">Resort
-              <select value={resort} onChange={(e) => { setResort(e.target.value); setLimit(PAGE); }}>
+          {resorts.length > 1 && (
+            <label className="sort">Ski resort
+              <select value={resortOn} onChange={(e) => { setResort(e.target.value); setLimit(PAGE); }}>
                 <option value="all">All resorts ({resorts.length})</option>
                 {resorts.map((r) => <option key={r.id} value={r.id}>{r.name}: {r.n} deals from {ils(r.low)}</option>)}
               </select>
