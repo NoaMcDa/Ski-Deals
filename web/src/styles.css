@@ -126,6 +126,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
 .btn.big { min-height: 54px; border-radius: 15px; font-size: 16px; width: 100%; }
 .btn.dark { border-color: var(--ink); color: var(--ink); }
 .btn.dark:hover { background: var(--tile); color: var(--ink); border-color: var(--ink); }
+.btn.danger { border-color: var(--glow); color: var(--glow); }
+.btn.danger:hover { background: var(--glow-soft); color: var(--glow); border-color: var(--glow); }
 .btn.ghost { border-color: var(--field); color: var(--ink); }
 .btn.ghost:hover { background: var(--tile); color: var(--ink); border-color: var(--field-strong); }
 .btn.on { background: var(--primary); color: #fff; border-color: var(--primary); animation: pop .32s var(--ease); }

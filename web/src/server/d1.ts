@@ -39,6 +39,10 @@ export class D1Store implements PartyStore {
     return r ? { id: r.id, version: r.version, party: JSON.parse(r.party), access: JSON.parse(r.access) } : null;
   }
 
+  async remove(id: string): Promise<void> {
+    await this.db.prepare('DELETE FROM parties WHERE id = ?').bind(id).run();
+  }
+
   async insert(row: PartyRow): Promise<void> {
     const now = new Date().toISOString();
     await this.db.prepare('INSERT INTO parties (id, version, party, access, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')

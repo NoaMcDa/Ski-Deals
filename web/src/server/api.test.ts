@@ -159,6 +159,33 @@ describe('Party API', () => {
     expect(added.body.party.members).toHaveLength(5);
   });
 
+  it('lets a member leave, and only the admin delete the Party', async () => {
+    const { call, id, adminKey, store } = await setup();
+    const joined = await call('POST', `parties/${id}/join`, { name: 'Yoav' });
+    const yoavKey = joined.body.key as string;
+    await call('POST', `parties/${id}/actions`, { type: 'approve', memberId: joined.body.memberId }, adminKey);
+    await call('POST', `parties/${id}/actions`, { type: 'setConstraints', mode: 'blacklist', dates: [], picks: [0] }, yoavKey);
+
+    // The admin can't leave, and nobody but the admin can delete.
+    expect((await call('POST', `parties/${id}/actions`, { type: 'leave' }, adminKey)).status).toBe(400);
+    expect((await call('DELETE', `parties/${id}`, undefined, yoavKey)).status).toBe(403);
+    expect((await call('DELETE', `parties/${id}`)).status).toBe(403);
+
+    // Leaving takes the member and their key out; the Party goes on without them.
+    const left = await call('POST', `parties/${id}/actions`, { type: 'leave' }, yoavKey);
+    expect(left.status).toBe(200);
+    expect(left.body.me).toBeNull();
+    expect(left.body.party).toBeNull();
+    const after = (await call('GET', `parties/${id}`, undefined, adminKey)).body as PartyView;
+    expect(after.party!.members.map((m) => m.name)).toEqual(['Michal']);
+    expect((await call('POST', `parties/${id}/actions`, { type: 'leave' }, yoavKey)).status).toBe(403);
+
+    // Deleting removes the Party for everyone.
+    expect((await call('DELETE', `parties/${id}`, undefined, adminKey)).body).toEqual({ deleted: true });
+    expect(store.rows.size).toBe(0);
+    expect((await call('GET', `parties/${id}`, undefined, adminKey)).status).toBe(404);
+  });
+
   it('rejects bad input and unknown Parties', async () => {
     const { call, id, adminKey } = await setup();
     expect((await call('GET', 'parties/nope-nope-nope')).status).toBe(404);
