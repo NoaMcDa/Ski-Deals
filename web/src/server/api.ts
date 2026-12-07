@@ -9,7 +9,7 @@
  */
 import { isComplete, Party, PartyError, type DateMode, type IsoDate, type PartySettings } from '../lib';
 import { toOption } from '../app/deals';
-import { collectNext, collectResult, dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
+import { collectNext, collectPlan, collectResult, dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
 import { deserialize, sampleParty, serialize, type StoredParty } from '../app/serialize';
 
 export interface PendingMember {
@@ -37,6 +37,8 @@ export interface PartyStore {
   insert(row: PartyRow): Promise<void>;
   /** Saves only if the stored version still equals expectedVersion; returns false otherwise. */
   update(row: PartyRow, expectedVersion: number): Promise<boolean>;
+  /** The Parties changed most recently, newest first. */
+  list(limit: number): Promise<PartyRow[]>;
 }
 
 export interface Me {
@@ -371,6 +373,11 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
       const body = await readBody(req);
       if (parts[1] === 'next') return json(200, await collectNext(String(body.source ?? ''), deals));
       if (parts[1] === 'result') return json(200, await collectResult(String(body.source ?? ''), body, deals));
+      if (parts[1] === 'plan') {
+        // Every Party's searches for this source. Only counts go back; no Party data leaves the server.
+        const parties = (await store.list(50)).flatMap((row) => { try { return [deserialize(row.party)]; } catch { return []; } });
+        return json(200, await collectPlan(String(body.source ?? ''), parties, deals));
+      }
       throw new HttpError(404, 'Not found');
     }
     if (parts[0] !== 'parties') throw new HttpError(404, 'Not found');
@@ -440,5 +447,8 @@ export class MemoryStore implements PartyStore {
     if (!cur || cur.version !== expectedVersion) return false;
     this.rows.set(row.id, JSON.stringify(row));
     return true;
+  }
+  async list(limit: number) {
+    return [...this.rows.values()].reverse().slice(0, limit).map((r) => JSON.parse(r) as PartyRow);
   }
 }

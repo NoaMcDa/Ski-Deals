@@ -491,6 +491,45 @@ export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ j
   return { job: null, reason: 'nothing is wanted' };
 }
 
+/** Notes one plan request may leave: the database allows few queries per request, so the collector asks again while some are left. */
+const PLAN_BATCH = 30;
+
+/**
+ * Leaves the collector a note for every search of this source that the given Parties need and that
+ * has no fresh answer, so a scheduled collector covers each Party's dates without anyone opening
+ * its Deals page. Parties are taken first to last. A locked Party has made its choice and is left
+ * out, and so are start dates already past.
+ */
+export async function collectPlan(sourceId: string, parties: readonly Party[], deps: DealDeps) {
+  const source = deps.sources.find((s) => s.id === sourceId);
+  if (!source || !isRemote(source)) return { planned: false as const, reason: 'not a collector source' };
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const jobs = new Map<string, Job>();
+  let counted = 0;
+  for (const party of parties) {
+    if (party.locked) continue;
+    const mine = jobsFor(party, [source]).jobs.filter((j) => j.q.start >= today);
+    if (mine.length) counted++;
+    for (const j of mine) if (!jobs.has(j.key)) jobs.set(j.key, j);
+  }
+  const keys = [...jobs.keys()];
+  const answers = await rows(deps.cache, keys, true);
+  const noted = await rows(deps.cache, keys.map(wantKey), true);
+  let fresh = 0;
+  let added = 0;
+  let left = 0;
+  for (const j of jobs.values()) {
+    if (stateOf(answers.get(j.key), now, source.limits) === 'done') { fresh++; continue; }
+    if (noted.has(wantKey(j.key))) continue;
+    if (added >= PLAN_BATCH) { left++; continue; }
+    // Later notes get later times, so the collector reads the first Party's searches first.
+    await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now + added).toISOString(), data: { source: sourceId, jobKey: j.key, q: j.q }, error: null });
+    added++;
+  }
+  return { planned: true as const, parties: counted, searches: jobs.size, fresh, added, left };
+}
+
 const PARTS: readonly string[] = ['flight', 'lodging', 'transfer', 'liftPass', 'gear', 'food'];
 const CURRENCIES: readonly string[] = ['EUR', 'ILS', 'GBP', 'USD', 'CHF'];
 const text = (x: unknown, max: number) => (typeof x === 'string' ? x.slice(0, max) : '');

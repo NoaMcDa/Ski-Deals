@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { handle, MemoryStore, type PartyView } from './api';
 import { MemoryCache, type DealDeps } from './deals';
-import { fakeSources } from './fakes';
+import { fake, fakeSources } from './fakes';
 
 const settings = {
   title: 'Ski week',
@@ -201,5 +201,22 @@ describe('Party API', () => {
     expect(await post({ ...deps, collectorKey: 'secret' })).toBe(403);
     expect(await post({ ...deps, collectorKey: 'secret' }, 'wrong')).toBe(403);
     expect(await post({ ...deps, collectorKey: 'secret' }, 'secret')).toBe(200);
+  });
+
+  it('plans the collector\'s searches from the stored Parties, a batch per request', async () => {
+    const store = new MemoryStore();
+    const away = fake('away', ['val-thorens', 'tignes', 'la-plagne'], ['lodging'], 400, 'EUR', { offsite: true });
+    const deps: DealDeps = { cache: new MemoryCache(), sources: [...fakeSources(), away], ctx: { fetch }, collectorKey: 'secret', now: () => new Date('2026-12-07T08:00:00Z') };
+    await client(store, deps)('POST', 'parties', { adminName: 'Michal', settings });
+    const plan = async (key: string) => {
+      const res = await handle(new Request('http://x/api/collect/plan', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-collector-key': key }, body: JSON.stringify({ source: 'away' }),
+      }), store, deps);
+      return { status: res.status, body: await res.json() };
+    };
+    expect((await plan('wrong')).status).toBe(403);
+    // 14 start dates in February, three resorts: 42 searches, noted 30 at a time.
+    expect((await plan('secret')).body).toEqual({ planned: true, parties: 1, searches: 42, fresh: 0, added: 30, left: 12 });
+    expect((await plan('secret')).body).toEqual({ planned: true, parties: 1, searches: 42, fresh: 0, added: 12, left: 0 });
   });
 });

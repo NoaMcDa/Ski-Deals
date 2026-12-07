@@ -50,6 +50,12 @@ export class D1Store implements PartyStore {
       .bind(row.version, JSON.stringify(row.party), JSON.stringify(row.access), new Date().toISOString(), row.id, expectedVersion).run();
     return (res.meta.changes ?? 0) === 1;
   }
+
+  async list(limit: number): Promise<PartyRow[]> {
+    const res = await this.db.prepare('SELECT id, version, party, access FROM parties ORDER BY updated_at DESC LIMIT ?')
+      .bind(limit).all<{ id: string; version: number; party: string; access: string }>();
+    return res.results.map((r) => ({ id: r.id, version: r.version, party: JSON.parse(r.party), access: JSON.parse(r.access) }));
+  }
 }
 
 /** The deal sources' answers in D1. */
