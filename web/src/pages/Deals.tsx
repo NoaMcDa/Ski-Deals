@@ -90,14 +90,17 @@ function Bookings({ d, rates }: { d: Deal; rates: Record<string, number> }) {
       <ol className="book-list">
         {list.map((b) => (
           <li key={b.label} className="book-row">
+            <span className="book-head">
+              <b>{b.label}</b>
+              {b.price > 0 && <span className="book-price">{ils(b.price)}{b.estimate && <small> est.</small>}</span>}
+            </span>
             <span className="book-what">
-              <b>{b.label}{b.price > 0 ? ` · ${ils(b.price)}${b.estimate ? ' est.' : ''}` : ''}</b>
               <span>{b.what}</span>
               {b.quote?.total && <span>{quoteText(b.quote, rates[b.quote.currency])}</span>}
             </span>
             {b.url ? (
               <a className="book-link" href={b.url} target="_blank" rel="noopener noreferrer">
-                {b.estimate ? `Look on ${b.site}` : `Book on ${b.site}`}<Icon name="out" size={14} />
+                <span>{b.estimate ? `Look on ${b.site}` : `Book on ${b.site}`}</span><Icon name="out" size={14} />
               </a>
             ) : <span className="book-none">Buy at the resort</span>}
           </li>
