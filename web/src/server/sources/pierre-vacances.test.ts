@@ -33,7 +33,11 @@ describe('pierre-vacances', () => {
       currency: 'EUR',
       liftM: 0,
       cancelText: 'free cancellation until 31 days before',
+      image: 'https://photos.pierreetvacances.com/admin/fp2/photos/panopv/800x450/AAA_83962_panopv.jpg',
     });
+    // The widest size is preferred; a result with only smaller ones uses those, and one with none has no photo.
+    expect(offers[1]!.image).toBe('https://photos.pierreetvacances.com/admin/fp2/photos/43/500x375/AAA_179904_43.jpg');
+    expect(offers[2]!.image).toBeUndefined();
     expect(offers[0]!.url).toBe(
       'https://www.pierreetvacances.com/fr-fr/fp_VTM_location-le-machu-pichu?season=WINTER&hc=VTM25&duree=7&dated=2027-02-13&dateuser=1&nba=2&nbc=0&nbb=0',
     );

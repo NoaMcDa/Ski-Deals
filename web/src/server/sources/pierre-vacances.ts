@@ -14,16 +14,21 @@
  * a hotel room is priced as the number of rooms the party needs, marked as not checked, because
  * the search does not say how many rooms are free.
  * Ski weeks run Saturday to Saturday; a Friday or Sunday start is moved to the Saturday.
+ * Photo: each result carries "photo", one path per size ("800x450": "fp2/photos/panopv/800x450/…jpg"),
+ * served from photos.pierreetvacances.com/admin/. We keep one wide size that suits the deal card.
  */
 import { addDays, daysBetween } from '../../lib';
 import { browserHeaders, getJson, getText } from './http';
-import { SourceError, type SearchQuery, type Source, type SourceContext, type SourceOffer } from './types';
+import { photo, SourceError, type SearchQuery, type Source, type SourceContext, type SourceOffer } from './types';
 
 const ID = 'pierre-vacances';
 const SITE = 'https://www.pierreetvacances.com';
 const API = 'https://master-search-api.groupepvcp.com/v1/search/results';
 /** A light public page that carries SEARCH_TOKEN. */
 const TOKEN_PAGE = `${SITE}/fr-fr/de_location-val-thorens`;
+const PHOTOS = 'https://photos.pierreetvacances.com/admin/';
+/** Sizes of the result photo, best for the card first: wide ones, then 4:3. */
+const PHOTO_SIZES = ['800x450', '800x600', '500x375', '330x248', '320x180'];
 
 /**
  * Our resort id to the site's destination ids, from results.filter.destination.values in the
@@ -51,6 +56,7 @@ interface Item {
   housing: { name: string; housingType?: { name: string }; housingFormula?: { code: string } };
   city?: { name: string };
   picto?: { code: string; paying: string }[];
+  photo?: Record<string, unknown>;
   brandedFares?: { code: string; flexDate: string }[];
 }
 interface Answer { status?: string; results?: { results?: Record<string, Item> | Item[] } }
@@ -82,6 +88,12 @@ function apiUrl(token: string, ids: number[], start: string, end: string, adults
   });
   for (const id of ids) p.append('facet[DESTINATION][]', String(id));
   return `${API}?${p}`;
+}
+
+/** The address of the result's photo in the first size it has; undefined when it has none. */
+function photoUrl(it: Item): string | undefined {
+  const path = PHOTO_SIZES.map((size) => it.photo?.[size]).find((p): p is string => typeof p === 'string' && /^[\w./-]+\.(jpe?g|png|webp)$/i.test(p));
+  return path ? PHOTOS + path : undefined;
 }
 
 const BOARD = new Set(['PDJT', 'DEMIPENSION', 'PENSIONCOMPLETE', 'PDJTINCLU', 'DPINCLU']);
@@ -118,6 +130,7 @@ function toOffer(it: Item, q: SearchQuery): SourceOffer | null {
     note: rooms > 1
       ? `Price of ${rooms} hotel rooms (${it.housing.name}, ${total} each), shared by ${q.adults}. Tourist tax extra.`
       : `Price for the whole ${kind} (${it.housing.name}), shared by ${q.adults}. Tourist tax extra.`,
+    ...photo(photoUrl(it)),
     ...(small && !hotel ? { noRoom: `${kind[0]!.toUpperCase()}${kind.slice(1)} sleeps ${sleeps}` }
       : rooms > 1 ? { room: { checked: false, text: `It takes ${rooms} rooms that sleep ${sleeps} each, and Pierre & Vacances does not say how many are free.` } }
       : sleeps ? { room: { checked: true, text: `one ${kind} that sleeps ${sleeps}.` } } : {}),

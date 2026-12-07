@@ -311,7 +311,11 @@
       "flexDate": "31",
       "priceName": "Tarif flexible"
      }
-    ]
+    ],
+    "photo": {
+     "120x90": "fp2/photos/43/120x90/AAA_179904_43.jpg",
+     "500x375": "fp2/photos/43/500x375/AAA_179904_43.jpg"
+    }
    },
    "_VTM": {
     "cache": {
@@ -462,7 +466,14 @@
       "flexDate": "31",
       "priceName": "Tarif flexible"
      }
-    ]
+    ],
+    "photo": {
+     "120x90": "fp2/photos/43/120x90/AAA_83962_43.jpg",
+     "320x180": "fp2/photos/panopv/320x180/AAA_83962_panopv.jpg",
+     "500x375": "fp2/photos/43/500x375/AAA_83962_43.jpg",
+     "800x450": "fp2/photos/panopv/800x450/AAA_83962_panopv.jpg",
+     "800x600": "fp2/photos/43/800x600/AAA_83962_43.jpg"
+    }
    }
   }
  }
