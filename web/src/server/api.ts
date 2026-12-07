@@ -34,6 +34,8 @@ export interface PartyRow {
 
 export interface PartyStore {
   get(id: string): Promise<PartyRow | null>;
+  /** Deletes the Party and everything stored with it. */
+  remove(id: string): Promise<void>;
   insert(row: PartyRow): Promise<void>;
   /** Saves only if the stored version still equals expectedVersion; returns false otherwise. */
   update(row: PartyRow, expectedVersion: number): Promise<boolean>;
@@ -79,7 +81,8 @@ export type Action =
   | { type: 'unvote'; optionId: string }
   | { type: 'approve'; memberId: string }
   | { type: 'decline'; memberId: string }
-  | { type: 'removeMember'; memberId: string };
+  | { type: 'removeMember'; memberId: string }
+  | { type: 'leave' };
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -291,6 +294,13 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
         for (const [h, mid] of Object.entries(r.access.keys)) if (mid === action.memberId) delete r.access.keys[h];
         break;
       }
+      case 'leave': {
+        // A member takes themself out: their dates, budget, votes and key go with them.
+        if (isAdmin) throw new PartyError('The admin can’t leave. Delete the Party instead.');
+        p.members.delete(actor);
+        for (const [h, mid] of Object.entries(r.access.keys)) if (mid === actor) delete r.access.keys[h];
+        break;
+      }
       default:
         throw new HttpError(400, 'Unknown action');
     }
@@ -386,6 +396,13 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
     }
     if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw new HttpError(404, 'No such Party. Check the invite link.');
     if (req.method === 'GET' && !sub) return json(200, await viewFor(await load(store, id), key));
+    if (req.method === 'DELETE' && !sub) {
+      const row = await load(store, id);
+      const me = await whoIs(row, key);
+      if (me?.status !== 'member' || me.memberId !== row.party.adminId) throw new HttpError(403, 'Only the admin can delete the Party');
+      await store.remove(id);
+      return json(200, { deleted: true });
+    }
     if (req.method === 'POST' && sub === 'join') {
       const body = await readBody(req);
       return json(201, await joinParty(store, id, body.name));
@@ -430,6 +447,9 @@ export class MemoryStore implements PartyStore {
   async get(id: string) {
     const r = this.rows.get(id);
     return r ? (JSON.parse(r) as PartyRow) : null;
+  }
+  async remove(id: string) {
+    this.rows.delete(id);
   }
   async insert(row: PartyRow) {
     if (this.rows.has(row.id)) throw new Error('Party id taken');

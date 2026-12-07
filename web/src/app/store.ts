@@ -121,7 +121,10 @@ export async function loadParty(id: string): Promise<void> {
     setView(await api<PartyView>(`parties/${encodeURIComponent(id)}`, { key: state.keys[id]?.key }));
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
-    commit({ ...state, errors: { ...state.errors, [id]: { status: e.status, message: e.message } } });
+    // A Party that is gone (its admin deleted it) must not stay on screen from the last good load.
+    const views = { ...state.views };
+    if (e.status === 404) delete views[id];
+    commit({ ...state, views, errors: { ...state.errors, [id]: { status: e.status, message: e.message } } });
   }
 }
 
@@ -163,6 +166,16 @@ export async function act(id: string, action: Action): Promise<void> {
     key: state.keys[id]?.key,
   });
   setView(view);
+}
+
+/** Deletes the Party for everyone. Only its admin may. Forget it in this browser afterwards with forgetParty. */
+export async function deleteParty(id: string): Promise<void> {
+  await api(`parties/${encodeURIComponent(id)}`, { method: 'DELETE', key: state.keys[id]?.key });
+}
+
+/** Takes this browser's member out of the Party. Forget it in this browser afterwards with forgetParty. */
+export async function leaveParty(id: string): Promise<void> {
+  await api(`parties/${encodeURIComponent(id)}/actions`, { method: 'POST', body: { type: 'leave' }, key: state.keys[id]?.key });
 }
 
 /** Drop this browser's key for a Party. Without it, this browser can't open the Party again. */

@@ -1,9 +1,10 @@
 import { useState, type CSSProperties } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { addDays, isComplete, rangeLabel } from '../lib';
 import { dayOfMonth, ils, ilsK, long, runsText, span } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import { useParty } from '../app/useParty';
+import { ApiError, deleteParty, forgetParty, leaveParty } from '../app/store';
 import { SnowBurst, useJustClosed } from '../app/Motion';
 import { monthsOf, WEEKDAYS } from './Member';
 
@@ -17,6 +18,10 @@ export default function Manage({ group = false }: { group?: boolean }) {
   const { id, view, party, me, isAdmin, act, busy, error } = useParty();
   const [params] = useSearchParams();
   const [copied, setCopied] = useState(false);
+  const navigate = useNavigate();
+  /** Deleting the Party (admin) or leaving it (member): in progress, or the server's refusal. */
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState<string | null>(null);
   /** The day of the "Who can go" map the admin tapped, to see who can't go then. */
   const [day, setDay] = useState<string | null>(null);
   const s = party.settings;
@@ -43,6 +48,26 @@ export default function Manage({ group = false }: { group?: boolean }) {
     } catch {
       setCopied(false);
     }
+  }
+
+  /** The admin deletes the Party for everyone; a member takes themself out. Both are asked first. */
+  async function end() {
+    const sure = isAdmin
+      ? confirm(`Delete “${s.title}” for everyone? Its members, dates, budgets, options and votes are deleted. This can’t be undone.`)
+      : confirm(`Leave “${s.title}”? Your dates, budget and votes are deleted.`);
+    if (!sure) return;
+    setEnding(true);
+    setEndError(null);
+    try {
+      await (isAdmin ? deleteParty(id) : leaveParty(id));
+    } catch (e) {
+      setEnding(false);
+      if (!(e instanceof ApiError)) throw e;
+      setEndError(e.message);
+      return;
+    }
+    forgetParty(id);
+    navigate('/', { replace: true });
   }
 
   return (
@@ -279,6 +304,17 @@ export default function Manage({ group = false }: { group?: boolean }) {
       )}
       {!isAdmin && party.votingOpen && <Link viewTransition className="btn primary big" to={`/p/${id}/vote`}>Vote on where and when</Link>}
       <p className="small muted">Window {long(s.windowStart)} – {long(s.windowEnd)}.</p>
+
+      <section className="card" aria-labelledby="end-party" style={{ gap: 10 }}>
+        <h2 id="end-party" style={{ fontSize: 16 }}>{isAdmin ? 'Delete this Party' : 'Leave this Party'}</h2>
+        <p className="help">{isAdmin
+          ? 'Deletes the Party for everyone: its members, their dates and budgets, the options and the votes. This can’t be undone.'
+          : 'Your dates, budget and votes are deleted. To come back you need the invite link and the admin’s approval again.'}</p>
+        {endError && <div className="error" role="alert">{endError}</div>}
+        <button className="btn danger" disabled={busy || ending} onClick={end}>
+          {isAdmin ? (ending ? 'Deleting…' : 'Delete this Party') : ending ? 'Leaving…' : 'Leave this Party'}
+        </button>
+      </section>
       </>}
     </main>
   );

@@ -66,7 +66,7 @@ function PartyRoute({ children }: { children: React.ReactNode }) {
     return (
       <main className="page">
         <h1>{error.status === 404 ? 'Party not found' : 'Can’t open this Party'}</h1>
-        <p className="help">{error.status === 404 ? 'Check that you have the whole invite link. The admin can send it again.' : error.message}</p>
+        <p className="help">{error.status === 404 ? 'Its admin may have deleted it. Otherwise check that you have the whole invite link; the admin can send it again.' : error.message}</p>
         {error.status !== 404 && <button className="btn" onClick={() => void loadParty(id)}>Try again</button>}
         <Link viewTransition className="btn primary" to="/">Go to your Parties</Link>
       </main>
