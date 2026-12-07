@@ -104,6 +104,17 @@ function stateOf(row: CacheRow | undefined, now: number, limits?: SourceLimits):
   return age < (limits?.freshMs ?? FRESH_MS) ? 'done' : 'pending';
 }
 
+/**
+ * For the collector an answer in its last hour already counts as stale. A collector that runs
+ * every 12 hours then renews the answers its last run fetched, and they never sit expired.
+ */
+const COLLECT_EARLY_MS = 3600_000;
+
+function collectState(row: CacheRow | undefined, now: number, limits?: SourceLimits): State {
+  const st = stateOf(row, now, limits);
+  return st === 'done' && stateOf(row, now + COLLECT_EARLY_MS, limits) !== 'done' ? 'pending' : st;
+}
+
 /** How much a rate-limited site has been asked, kept in the cache under "limit:<source id>". */
 interface Usage {
   lastAt: number;
@@ -480,8 +491,9 @@ export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ j
   for (const w of wants) {
     const want = w.data as Want;
     // Someone may have filled it meanwhile, or it was tried and failed a moment ago.
-    if (stateOf(answers.get(want.jobKey), now, limits) !== 'pending') {
-      if (stateOf(answers.get(want.jobKey), now, limits) === 'done') await deps.cache.remove(w.key);
+    const st = collectState(answers.get(want.jobKey), now, limits);
+    if (st !== 'pending') {
+      if (st === 'done') await deps.cache.remove(w.key);
       continue;
     }
     await noteAsk(deps.cache, sourceId, usage, now);
@@ -520,7 +532,7 @@ export async function collectPlan(sourceId: string, parties: readonly Party[], d
   let added = 0;
   let left = 0;
   for (const j of jobs.values()) {
-    if (stateOf(answers.get(j.key), now, source.limits) === 'done') { fresh++; continue; }
+    if (collectState(answers.get(j.key), now, source.limits) === 'done') { fresh++; continue; }
     if (noted.has(wantKey(j.key))) continue;
     if (added >= PLAN_BATCH) { left++; continue; }
     // Later notes get later times, so the collector reads the first Party's searches first.

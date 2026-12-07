@@ -368,9 +368,20 @@ describe('the collector plan', () => {
 
     // Planning again adds nothing: one search is answered and the others are already noted.
     expect(await collectPlan('away', [s.party, later], s.deps)).toEqual({ planned: true, parties: 2, searches: 4, fresh: 1, added: 0, left: 0 });
-    // After the answer has gone stale it is wanted again.
-    s.now.t += 13 * 3600_000;
+    // Ten hours on the answer still counts. In its last hour it is wanted again, so a run every
+    // 12 hours renews what the run before it fetched, and the collector is handed that search.
+    s.now.t += 10 * 3600_000;
+    expect(await collectPlan('away', [s.party, later], s.deps)).toMatchObject({ fresh: 1, added: 0 });
+    s.now.t += 1.9 * 3600_000;
     expect(await collectPlan('away', [s.party, later], s.deps)).toMatchObject({ fresh: 0, added: 1 });
+    const again = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      const n = await collectNext('away', s.deps);
+      again.add(n.job!.key);
+      await collectResult('away', { key: n.job!.key, offers: [] }, s.deps);
+    }
+    expect(again.has(next.job!.key)).toBe(true);
+    expect(again.size).toBe(4);
     expect(await collectPlan('sunweb', [s.party], s.deps)).toEqual({ planned: false, reason: 'not a collector source' });
   });
 });
