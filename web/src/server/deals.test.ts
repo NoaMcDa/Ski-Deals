@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Party, priceRange } from '../lib';
-import { collectNext, collectResult, dealsView, findDeal, MemoryCache, refreshDeals, type DealDeps } from './deals';
+import { collectNext, collectPlan, collectResult, dealsView, findDeal, MemoryCache, refreshDeals, type DealDeps } from './deals';
 import { fake, fakeSources } from './fakes';
 import type { Source } from './sources/types';
 
@@ -344,6 +344,45 @@ describe('a browser source', () => {
     expect(handed).toBe(3);
     expect(await collectNext('pages', deps)).toMatchObject({ job: null, reason: 'daily limit reached' });
     expect(await collectResult('pages', { key: 'pages|air:XXX|2027-02-13|7|2|TLV', rows: rowsFor(1) }, deps)).toMatchObject({ stored: false });
+  });
+});
+
+describe('the collector plan', () => {
+  it('notes the searches of every Party for its dates, without anyone opening a Deals page', async () => {
+    const s = setup();
+    const away = fake('away', ['val-thorens', 'tignes'], ['lodging'], 400, 'EUR', { offsite: true });
+    s.deps.sources = [...fakeSources(), away];
+    const later = setup({ windowStart: '2027-03-06', windowEnd: '2027-03-13' }).party;
+    const decided = setup({ windowStart: '2027-03-13', windowEnd: '2027-03-20' }).party;
+    decided.locked = true;
+    const past = setup({ windowStart: '2026-11-07', windowEnd: '2026-11-14' }).party;
+
+    // Two Parties count: one start date each, two resorts the site covers.
+    expect(await collectPlan('away', [s.party, later, decided, past], s.deps)).toEqual({ planned: true, parties: 2, searches: 4, fresh: 0, added: 4, left: 0 });
+    expect(away.calls.length).toBe(0);
+
+    // The first Party's searches are handed out first.
+    const next = await collectNext('away', s.deps);
+    expect(next.job!.q).toMatchObject({ start: '2027-02-13', adults: 2 });
+    await collectResult('away', { key: next.job!.key, offers: [] }, s.deps);
+
+    // Planning again adds nothing: one search is answered and the others are already noted.
+    expect(await collectPlan('away', [s.party, later], s.deps)).toEqual({ planned: true, parties: 2, searches: 4, fresh: 1, added: 0, left: 0 });
+    // Ten hours on the answer still counts. In its last hour it is wanted again, so a run every
+    // 12 hours renews what the run before it fetched, and the collector is handed that search.
+    s.now.t += 10 * 3600_000;
+    expect(await collectPlan('away', [s.party, later], s.deps)).toMatchObject({ fresh: 1, added: 0 });
+    s.now.t += 1.9 * 3600_000;
+    expect(await collectPlan('away', [s.party, later], s.deps)).toMatchObject({ fresh: 0, added: 1 });
+    const again = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      const n = await collectNext('away', s.deps);
+      again.add(n.job!.key);
+      await collectResult('away', { key: n.job!.key, offers: [] }, s.deps);
+    }
+    expect(again.has(next.job!.key)).toBe(true);
+    expect(again.size).toBe(4);
+    expect(await collectPlan('sunweb', [s.party], s.deps)).toEqual({ planned: false, reason: 'not a collector source' });
   });
 });
 

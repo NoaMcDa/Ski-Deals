@@ -104,6 +104,17 @@ function stateOf(row: CacheRow | undefined, now: number, limits?: SourceLimits):
   return age < (limits?.freshMs ?? FRESH_MS) ? 'done' : 'pending';
 }
 
+/**
+ * For the collector an answer in its last hour already counts as stale. A collector that runs
+ * every 12 hours then renews the answers its last run fetched, and they never sit expired.
+ */
+const COLLECT_EARLY_MS = 3600_000;
+
+function collectState(row: CacheRow | undefined, now: number, limits?: SourceLimits): State {
+  const st = stateOf(row, now, limits);
+  return st === 'done' && stateOf(row, now + COLLECT_EARLY_MS, limits) !== 'done' ? 'pending' : st;
+}
+
 /** How much a rate-limited site has been asked, kept in the cache under "limit:<source id>". */
 interface Usage {
   lastAt: number;
@@ -480,8 +491,9 @@ export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ j
   for (const w of wants) {
     const want = w.data as Want;
     // Someone may have filled it meanwhile, or it was tried and failed a moment ago.
-    if (stateOf(answers.get(want.jobKey), now, limits) !== 'pending') {
-      if (stateOf(answers.get(want.jobKey), now, limits) === 'done') await deps.cache.remove(w.key);
+    const st = collectState(answers.get(want.jobKey), now, limits);
+    if (st !== 'pending') {
+      if (st === 'done') await deps.cache.remove(w.key);
       continue;
     }
     await noteAsk(deps.cache, sourceId, usage, now);
@@ -489,6 +501,45 @@ export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ j
     return { job: { key: want.jobKey, q: want.q, ...(b ? { url: b.url(want.q), rowsScript: b.rowsScript, readyText: b.readyText, blockedText: b.blockedText } : {}) } };
   }
   return { job: null, reason: 'nothing is wanted' };
+}
+
+/** Notes one plan request may leave: the database allows few queries per request, so the collector asks again while some are left. */
+const PLAN_BATCH = 30;
+
+/**
+ * Leaves the collector a note for every search of this source that the given Parties need and that
+ * has no fresh answer, so a scheduled collector covers each Party's dates without anyone opening
+ * its Deals page. Parties are taken first to last. A locked Party has made its choice and is left
+ * out, and so are start dates already past.
+ */
+export async function collectPlan(sourceId: string, parties: readonly Party[], deps: DealDeps) {
+  const source = deps.sources.find((s) => s.id === sourceId);
+  if (!source || !isRemote(source)) return { planned: false as const, reason: 'not a collector source' };
+  const now = (deps.now?.() ?? new Date()).getTime();
+  const today = new Date(now).toISOString().slice(0, 10);
+  const jobs = new Map<string, Job>();
+  let counted = 0;
+  for (const party of parties) {
+    if (party.locked) continue;
+    const mine = jobsFor(party, [source]).jobs.filter((j) => j.q.start >= today);
+    if (mine.length) counted++;
+    for (const j of mine) if (!jobs.has(j.key)) jobs.set(j.key, j);
+  }
+  const keys = [...jobs.keys()];
+  const answers = await rows(deps.cache, keys, true);
+  const noted = await rows(deps.cache, keys.map(wantKey), true);
+  let fresh = 0;
+  let added = 0;
+  let left = 0;
+  for (const j of jobs.values()) {
+    if (collectState(answers.get(j.key), now, source.limits) === 'done') { fresh++; continue; }
+    if (noted.has(wantKey(j.key))) continue;
+    if (added >= PLAN_BATCH) { left++; continue; }
+    // Later notes get later times, so the collector reads the first Party's searches first.
+    await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now + added).toISOString(), data: { source: sourceId, jobKey: j.key, q: j.q }, error: null });
+    added++;
+  }
+  return { planned: true as const, parties: counted, searches: jobs.size, fresh, added, left };
 }
 
 const PARTS: readonly string[] = ['flight', 'lodging', 'transfer', 'liftPass', 'gear', 'food'];
