@@ -11,7 +11,7 @@ import { candidateStarts, type Deal, type DealsView } from '../app/deals';
 import { RESORTS } from '../app/resorts';
 import { assembleDeals, hiddenStays, type Batch, type SourceMeta } from './assemble';
 import { FALLBACK_RATES, fetchRates, type RatesInfo } from './sources/fx';
-import { RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceLimits, type SourceOffer } from './sources/types';
+import { photo, RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceLimits, type SourceOffer } from './sources/types';
 
 export interface CacheRow {
   key: string;
@@ -565,6 +565,9 @@ function cleanOffers(raw: unknown, source: Source, q: SearchQuery): SourceOffer[
       // How the group fits, or why it does not: without these the card has no room line and a stay that is too small is shown.
       ...(o.room && typeof o.room.checked === 'boolean' && text(o.room.text, 200) ? { room: { checked: o.room.checked, text: text(o.room.text, 200) } } : {}),
       ...(text(o.noRoom, 120) ? { noRoom: text(o.noRoom, 120) } : {}),
+      // The photo, and the price for the whole group that the card's "how the price is worked out" line starts from.
+      ...photo(typeof o.image === 'string' ? o.image : undefined),
+      ...(typeof o.partyPrice === 'number' && o.partyPrice >= o.pricePerPerson && o.partyPrice < 1e7 ? { partyPrice: o.partyPrice } : {}),
     });
   }
   return out;
