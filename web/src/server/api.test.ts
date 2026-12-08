@@ -186,6 +186,48 @@ describe('Party API', () => {
     expect((await call('GET', `parties/${id}`, undefined, adminKey)).status).toBe(404);
   });
 
+  it('lets an admin make another member an admin too, alongside the creator', async () => {
+    const { call, id, adminKey } = await setup();
+    const act = (key: string, a: object) => call('POST', `parties/${id}/actions`, a, key);
+    const joinAs = async (name: string) => {
+      const j = await call('POST', `parties/${id}/join`, { name });
+      await act(adminKey, { type: 'approve', memberId: j.body.memberId });
+      return { key: j.body.key as string, memberId: j.body.memberId as string };
+    };
+    const noa = await joinAs('Noa');
+    const guy = await joinAs('Guy');
+    const creator = ((await call('GET', `parties/${id}`, undefined, adminKey)).body as PartyView).party!.adminId;
+
+    // A plain member can't hand out the role.
+    expect((await act(noa.key, { type: 'setAdmin', memberId: noa.memberId, admin: true })).status).toBe(403);
+    const made = await act(adminKey, { type: 'setAdmin', memberId: noa.memberId, admin: true });
+    expect(made.status).toBe(200);
+    expect((made.body as PartyView).party!.coAdmins).toEqual([noa.memberId]);
+
+    // Noa now sees the requests and can do admin things, and the creator still can.
+    const asNoa = (await call('GET', `parties/${id}`, undefined, noa.key)).body as PartyView;
+    expect(asNoa.isAdmin).toBe(true);
+    expect(((await call('GET', `parties/${id}`, undefined, adminKey)).body as PartyView).isAdmin).toBe(true);
+    expect(((await call('GET', `parties/${id}`, undefined, guy.key)).body as PartyView).isAdmin).toBe(false);
+    const waiting = await call('POST', `parties/${id}/join`, { name: 'Dana' });
+    expect((await act(noa.key, { type: 'approve', memberId: waiting.body.memberId })).status).toBe(200);
+
+    // Nobody can take the creator out or their role away.
+    expect((await act(noa.key, { type: 'setAdmin', memberId: creator, admin: false })).status).toBe(400);
+    expect((await act(noa.key, { type: 'removeMember', memberId: creator })).status).toBe(400);
+
+    // An admin who is not the creator can still leave, and the role goes with them.
+    expect((await act(noa.key, { type: 'leave' })).status).toBe(200);
+    const after = ((await call('GET', `parties/${id}`, undefined, adminKey)).body as PartyView).party!;
+    expect(after.coAdmins).toEqual([]);
+    expect(after.members.map((m) => m.name)).toEqual(['Michal', 'Guy', 'Dana']);
+
+    // Taking the role back works too.
+    await act(adminKey, { type: 'setAdmin', memberId: guy.memberId, admin: true });
+    await act(adminKey, { type: 'setAdmin', memberId: guy.memberId, admin: false });
+    expect(((await call('GET', `parties/${id}`, undefined, guy.key)).body as PartyView).isAdmin).toBe(false);
+  });
+
   it('rejects bad input and unknown Parties', async () => {
     const { call, id, adminKey } = await setup();
     expect((await call('GET', 'parties/nope-nope-nope')).status).toBe(404);

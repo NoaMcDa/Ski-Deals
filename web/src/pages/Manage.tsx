@@ -50,16 +50,16 @@ export default function Manage({ group = false }: { group?: boolean }) {
     }
   }
 
-  /** The admin deletes the Party for everyone; a member takes themself out. Both are asked first. */
-  async function end() {
-    const sure = isAdmin
+  /** An admin deletes the Party for everyone; a member takes themself out. Both are asked first. */
+  async function end(remove: boolean) {
+    const sure = remove
       ? confirm(`Delete “${s.title}” for everyone? Its members, dates, budgets, options and votes are deleted. This can’t be undone.`)
       : confirm(`Leave “${s.title}”? Your dates, budget and votes are deleted.`);
     if (!sure) return;
     setEnding(true);
     setEndError(null);
     try {
-      await (isAdmin ? deleteParty(id) : leaveParty(id));
+      await (remove ? deleteParty(id) : leaveParty(id));
     } catch (e) {
       setEnding(false);
       if (!(e instanceof ApiError)) throw e;
@@ -231,7 +231,7 @@ export default function Manage({ group = false }: { group?: boolean }) {
             <div key={m.id} className="member">
               <span className="avatar">{m.name.slice(0, 1).toUpperCase()}</span>
               <span className="stack-4" style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <span style={{ fontSize: 15, fontWeight: 600 }}>{m.name}{m.id === party.adminId ? ' (admin)' : ''}{m.id === me.id ? ' · you' : ''}</span>
+                <span style={{ fontSize: 15, fontWeight: 600 }}>{m.name}{party.isAdmin(m.id) ? ' (admin)' : ''}{m.id === me.id ? ' · you' : ''}</span>
                 {complete && (isAdmin || m.id === me.id) ? (
                   <>
                     <span className="small muted">
@@ -246,10 +246,22 @@ export default function Manage({ group = false }: { group?: boolean }) {
               </span>
               <span className={`tag ${complete ? 'ok' : 'wait'}`}>{complete ? 'Filled in' : 'Pending'}</span>
               {isAdmin && m.id !== party.adminId && (
-                <button className="btn ghost sm" aria-label={`Remove ${m.name}`} disabled={busy}
-                  onClick={() => { if (confirm(`Remove ${m.name} from the Party? Their dates, budget and votes are deleted.`)) act({ type: 'removeMember', memberId: m.id }); }}>
-                  Remove
-                </button>
+                <span className="member-actions">
+                  <button className="btn ghost sm" disabled={busy}
+                    aria-label={party.coAdmins.has(m.id) ? `Stop ${m.name} being an admin` : `Make ${m.name} an admin`}
+                    onClick={() => {
+                      const make = !party.coAdmins.has(m.id);
+                      if (confirm(make ? `Make ${m.name} an admin? They can change the settings, approve and remove members, run the vote and delete the Party.` : `Stop ${m.name} being an admin?`)) act({ type: 'setAdmin', memberId: m.id, admin: make });
+                    }}>
+                    {party.coAdmins.has(m.id) ? 'Not admin' : 'Make admin'}
+                  </button>
+                  {m.id !== me.id && (
+                    <button className="btn ghost sm" aria-label={`Remove ${m.name}`} disabled={busy}
+                      onClick={() => { if (confirm(`Remove ${m.name} from the Party? Their dates, budget and votes are deleted.`)) act({ type: 'removeMember', memberId: m.id }); }}>
+                      Remove
+                    </button>
+                  )}
+                </span>
               )}
             </div>
           );
@@ -311,9 +323,15 @@ export default function Manage({ group = false }: { group?: boolean }) {
           ? 'Deletes the Party for everyone: its members, their dates and budgets, the options and the votes. This can’t be undone.'
           : 'Your dates, budget and votes are deleted. To come back you need the invite link and the admin’s approval again.'}</p>
         {endError && <div className="error" role="alert">{endError}</div>}
-        <button className="btn danger" disabled={busy || ending} onClick={end}>
-          {isAdmin ? (ending ? 'Deleting…' : 'Delete this Party') : ending ? 'Leaving…' : 'Leave this Party'}
-        </button>
+        <div className="wrap" style={{ gap: 8 }}>
+          {isAdmin && (
+            <button className="btn danger" disabled={busy || ending} onClick={() => end(true)}>{ending ? 'Deleting…' : 'Delete this Party'}</button>
+          )}
+          {/* Everyone but the creator can leave, an admin they made included. */}
+          {me.id !== party.adminId && (
+            <button className={`btn ${isAdmin ? 'ghost' : 'danger'}`} disabled={busy || ending} onClick={() => end(false)}>{ending && !isAdmin ? 'Leaving…' : 'Leave this Party'}</button>
+          )}
+        </div>
       </section>
       </>}
     </main>

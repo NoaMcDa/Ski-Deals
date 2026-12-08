@@ -84,7 +84,8 @@ export type Action =
   | { type: 'approve'; memberId: string }
   | { type: 'decline'; memberId: string }
   | { type: 'removeMember'; memberId: string }
-  | { type: 'leave' };
+  | { type: 'leave' }
+  | { type: 'setAdmin'; memberId: string; admin: boolean };
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -126,6 +127,9 @@ function cleanName(raw: unknown): string {
 
 // ----- views -----
 
+/** Whether a member is an admin of the stored Party: its creator or one made admin. */
+const isAdminOf = (p: StoredParty, memberId: string) => memberId === p.adminId || (p.coAdmins ?? []).includes(memberId);
+
 function summaryOf(p: StoredParty): PartySummary {
   const s = p.settings;
   return {
@@ -155,7 +159,7 @@ async function whoIs(row: PartyRow, key: string | null): Promise<Me | null> {
 export async function viewFor(row: PartyRow, key: string | null): Promise<PartyView> {
   const me = await whoIs(row, key);
   const isMember = me?.status === 'member';
-  const isAdmin = isMember && me!.memberId === row.party.adminId;
+  const isAdmin = isMember && isAdminOf(row.party, me!.memberId);
   return {
     id: row.id,
     version: row.version,
@@ -235,7 +239,7 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
     if (!me) throw new HttpError(403, 'Open this Party from your own invite link');
     if (me.status !== 'member') throw new HttpError(403, 'The admin hasn’t approved you yet');
     const actor = me.memberId;
-    const isAdmin = actor === r.party.adminId;
+    const isAdmin = isAdminOf(r.party, actor);
     const requireAdmin = () => {
       if (!isAdmin) throw new HttpError(403, 'Only the admin can do this');
     };
@@ -291,18 +295,22 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
       }
       case 'removeMember': {
         requireAdmin();
-        if (action.memberId === r.party.adminId) throw new PartyError('The admin can’t be removed');
-        p.members.delete(action.memberId);
+        if (action.memberId === r.party.adminId) throw new PartyError('The Party’s creator can’t be removed');
+        p.dropMember(String(action.memberId));
         for (const [h, mid] of Object.entries(r.access.keys)) if (mid === action.memberId) delete r.access.keys[h];
         break;
       }
       case 'leave': {
         // A member takes themself out: their dates, budget, votes and key go with them.
-        if (isAdmin) throw new PartyError('The admin can’t leave. Delete the Party instead.');
-        p.members.delete(actor);
+        if (actor === r.party.adminId) throw new PartyError('The Party’s creator can’t leave. Delete the Party instead.');
+        p.dropMember(actor);
         for (const [h, mid] of Object.entries(r.access.keys)) if (mid === actor) delete r.access.keys[h];
         break;
       }
+      case 'setAdmin':
+        requireAdmin();
+        p.setAdmin(actor, String(action.memberId), action.admin === true);
+        break;
       default:
         throw new HttpError(400, 'Unknown action');
     }
@@ -364,7 +372,7 @@ async function partyForMember(store: PartyStore, id: string, key: string | null,
   if (!me) throw new HttpError(403, 'Open this Party from your own invite link');
   if (me.status !== 'member') throw new HttpError(403, 'The admin hasn’t approved you yet');
   const party = deserialize(row.party);
-  return who ? narrowed(party, me.memberId === party.adminId, who) : party;
+  return who ? narrowed(party, party.isAdmin(me.memberId), who) : party;
 }
 
 /**
@@ -406,7 +414,7 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
     if (req.method === 'DELETE' && !sub) {
       const row = await load(store, id);
       const me = await whoIs(row, key);
-      if (me?.status !== 'member' || me.memberId !== row.party.adminId) throw new HttpError(403, 'Only the admin can delete the Party');
+      if (me?.status !== 'member' || !isAdminOf(row.party, me.memberId)) throw new HttpError(403, 'Only an admin can delete the Party');
       await store.remove(id);
       return json(200, { deleted: true });
     }
