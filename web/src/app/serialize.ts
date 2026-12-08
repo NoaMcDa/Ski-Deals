@@ -19,6 +19,8 @@ export interface StoredParty {
   id: string;
   createdAt: string;
   adminId: string;
+  /** Members made admin besides the creator. Missing in Parties saved before there could be more than one. */
+  coAdmins?: string[];
   settings: PartySettings;
   members: StoredMember[];
   options: TripOption[];
@@ -33,6 +35,7 @@ export function serialize(id: string, createdAt: string, p: Party): StoredParty 
     id,
     createdAt,
     adminId: p.adminId,
+    coAdmins: [...p.coAdmins].filter((m) => p.members.has(m)).sort(),
     settings: p.settings,
     members: [...p.members.values()].map((m) => ({
       id: m.id,
@@ -64,6 +67,7 @@ export function deserialize(s: StoredParty): Party {
     });
   }
   for (const o of s.options) p.options.set(o.id, { ...o });
+  for (const m of s.coAdmins ?? []) if (p.members.has(m) && m !== s.adminId) p.coAdmins.add(m);
   p.votingOpen = s.votingOpen;
   p.locked = s.locked;
   return p;

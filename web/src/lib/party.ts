@@ -189,7 +189,10 @@ export interface Shortlist {
 
 export class Party {
   settings: PartySettings;
+  /** The member who created the Party. They stay admin and can't be removed or leave. */
   readonly adminId: string;
+  /** Other members the admins made admins too. They can do everything the creator can. */
+  readonly coAdmins = new Set<string>();
   readonly members = new Map<string, Member>();
   readonly options = new Map<string, TripOption>();
   /** Members can vote only after the admin opens voting. */
@@ -202,10 +205,15 @@ export class Party {
     this.members.set(adminId, newMember(adminId, adminName));
   }
 
+  /** Whether the member is an admin: the creator or one they (or another admin) made admin. */
+  isAdmin(memberId: string): boolean {
+    return memberId === this.adminId || this.coAdmins.has(memberId);
+  }
+
   // ----- admin actions -----
 
   private requireAdmin(actorId: string): void {
-    if (actorId !== this.adminId) throw new PartyError("Only the admin can do this");
+    if (!this.isAdmin(actorId)) throw new PartyError("Only the admin can do this");
   }
 
   private requireOpen(): void {
@@ -272,6 +280,22 @@ export class Party {
     this.requireOpen();
     if (this.options.size === 0) throw new PartyError("Add at least one trip option before voting");
     this.votingOpen = true;
+  }
+
+  /** Make a member an admin too, or take that back. The creator always stays admin. */
+  setAdmin(actorId: string, memberId: string, admin: boolean): void {
+    this.requireAdmin(actorId);
+    this.member(memberId);
+    if (memberId === this.adminId) throw new PartyError("The Party's creator is always an admin");
+    if (admin) this.coAdmins.add(memberId);
+    else this.coAdmins.delete(memberId);
+  }
+
+  /** Takes a member out of the Party, with their admin role. */
+  dropMember(memberId: string): void {
+    if (memberId === this.adminId) throw new PartyError("The Party's creator can't be taken out");
+    this.members.delete(memberId);
+    this.coAdmins.delete(memberId);
   }
 
   lock(actorId: string): void {
@@ -345,6 +369,7 @@ export class Party {
     p.members.clear();
     for (const [id, m] of this.members) if (keep.has(id)) p.members.set(id, m);
     for (const [id, o] of this.options) p.options.set(id, o);
+    for (const id of this.coAdmins) if (keep.has(id)) p.coAdmins.add(id);
     p.votingOpen = this.votingOpen;
     p.locked = this.locked;
     return p;
