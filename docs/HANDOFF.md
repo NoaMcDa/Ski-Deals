@@ -113,7 +113,7 @@ Canvas: https://claude.ai/artifact/H3J4hjUpSwR4oLHg9ipw2A (private to the owner,
 | Joining | By secret invite link, with no accounts. The admin approves each person |
 | Availability | Marking days in a calendar, as a list of days that work or days that don't |
 | No common date | Shows the dates the most members can make and who would miss each. The admin can limit the search to those |
-| Budget privacy | The screens show each member's ranges only to the admin and to that member (see "Known gaps") |
+| Budget privacy | The Group page shows how many people picked each range, and lists a person's own ranges for the admin and that person |
 | Locking | The rules support a locked Party, but no screen offers it yet |
 
 ## Look and feel
@@ -138,7 +138,6 @@ The app is in English and reads left to right. Its colors, type and spacing are 
 
 ## Known gaps
 
-- Every approved member's browser receives everyone's budget picks, although the screens show them only to the admin and the member.
 - The snow outlook and other resort facts are approximate sample figures.
 - The site endpoints are mostly undocumented and can change without notice.
 - Trips of different lengths can be voted on together but not compared side by side.
@@ -150,6 +149,6 @@ The app is in English and reads left to right. Its colors, type and spacing are 
 
 ## Suggested next steps
 
-1. Keep budget picks on the server, so only the admin and the member receive them.
+1. Settle what members can see of each other's budget and dates, and apply it in the app and the API.
 2. Replace the sample snow figures with a real source.
 3. Disconnect the unused Cloudflare Workers project, so a red check always means a real problem.
