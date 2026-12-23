@@ -23,6 +23,19 @@ export interface SearchQuery {
   from: string;
 }
 
+/**
+ * The cheapest `max` offers of each start day, cheapest first. For a site that also answers with
+ * neighbouring days: one cut over all of them could drop every stay on the day that was asked for.
+ */
+export function cheapestPerDay(offers: SourceOffer[], max = 12): SourceOffer[] {
+  const taken = new Map<IsoDate, number>();
+  return [...offers].sort((a, b) => a.pricePerPerson - b.pricePerPerson).filter((o) => {
+    const n = (taken.get(o.start) ?? 0) + 1;
+    taken.set(o.start, n);
+    return n <= max;
+  });
+}
+
 /** A photo address worth keeping: https only, of a sane length. */
 export const photo = (url: string | null | undefined): { image?: string } =>
   (url && /^https:\/\/[^\s"'<>]{8,400}$/.test(url.trim()) ? { image: url.trim() } : {});

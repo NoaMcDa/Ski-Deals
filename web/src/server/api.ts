@@ -7,8 +7,8 @@
  * member gets a private key when they create or join a Party. The server keeps only a hash
  * of each key. People who join wait as pending until the admin approves them.
  */
-import { isComplete, Party, PartyError, type DateMode, type IsoDate, type PartySettings } from '../lib';
-import { toOption } from '../app/deals';
+import { isComplete, Party, PartyError, type DateMode, type IsoDate, type PartySettings, type TripDates } from '../lib';
+import { optionOf, toOption } from '../app/deals';
 import { collectNext, collectPlan, collectResult, dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
 import { deserialize, sampleParty, serialize, type StoredParty } from '../app/serialize';
 
@@ -74,8 +74,8 @@ export interface PartyView {
 export type Action =
   | { type: 'updateSettings'; settings: PartySettings }
   | { type: 'setConstraints'; mode: DateMode; dates: IsoDate[]; picks: number[] }
-  /** `who` names the members the admin's "who is going" filter kept when the deal was found. */
-  | { type: 'addOption'; dealId: string; who?: string[] }
+  /** `who` names the members the admin's "who is going" filter kept when the deal was found, `trip` the dates picked for it. */
+  | { type: 'addOption'; dealId: string; who?: string[]; trip?: TripDates }
   | { type: 'removeOption'; optionId: string }
   | { type: 'startVote' }
   | { type: 'closeVote' }
@@ -256,8 +256,12 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
         break;
       case 'addOption': {
         if (!deals) throw new HttpError(503, 'Deals are not set up on this server');
-        const deal = await findDeal(action.who ? narrowed(p, isAdmin, action.who) : p, String(action.dealId), deals);
+        requireAdmin();
+        const going = action.who ? narrowed(p, isAdmin, action.who) : p;
+        const scope = action.trip ? going.between({ start: String(action.trip.start), end: String(action.trip.end) }) : going;
+        const deal = await findDeal(scope, String(action.dealId), deals);
         if (!deal) throw new PartyError('That deal is no longer on offer. Refresh the deals.');
+        if (optionOf(p, deal)) throw new PartyError('That deal is already in the vote');
         p.addOption(actor, toOption(deal));
         break;
       }
@@ -429,7 +433,11 @@ export async function handle(req: Request, store: PartyStore, deals?: DealDeps):
     if (sub === 'deals') {
       if (!deals) throw new HttpError(503, 'Deals are not set up on this server');
       // ?who=<member ids> is the admin's filter: the deals as if only those members were going.
-      const party = await partyForMember(store, id, key, url.searchParams.get('who'));
+      const going = await partyForMember(store, id, key, url.searchParams.get('who'));
+      // ?from=<date>&to=<date> is one trip from a start date to an end date, of any length.
+      const from = url.searchParams.get('from');
+      const to = url.searchParams.get('to');
+      const party = from || to ? going.between({ start: from ?? '', end: to ?? '' }) : going;
       // ?start=<date> gives the deals of that start date, ?deals=0 the progress only.
       if (req.method === 'GET' && !parts[3]) {
         const q = new URL(req.url).searchParams;

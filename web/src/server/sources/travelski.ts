@@ -16,7 +16,7 @@
  * so when the query dates give fewer than 3 offers we also try one day later, then one day earlier
  * (Saturday is the main changeover; 1 to 3 requests).
  */
-import { photo, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { cheapestPerDay, photo, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson } from './http';
 import { addDays } from '../../lib/dates';
 
@@ -130,7 +130,7 @@ const source: Source = {
       all.push(...(await searchDates(q, ctx, addDays(q.start, shift))));
       if (all.length >= 3) break;
     }
-    return all.sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);
+    return cheapestPerDay(all);
   },
 };
 

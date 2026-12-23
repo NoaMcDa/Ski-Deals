@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { addDays, isComplete, type Party } from '../lib';
+import { addDays, daysBetween, hasExactDates, isComplete, isIsoDate, type Party, type TripDates } from '../lib';
 import { ils, long, short, span, weekdayMon0 } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
-  airlineOf, bookingList, bookingsText, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
+  airlineOf, bookingList, bookingsText, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, optionOf, quoteText, sortDeals,
   type Deal, type DealSort, type DealsView, type PartLabel, type Stay,
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
 import { LiftLoader, SkiProgress, useArrivals } from '../app/Motion';
-import { setWho, toggleCompare, useAppState } from '../app/store';
+import { setTrip, setWho, toggleCompare, useAppState } from '../app/store';
 import { useDeals, useParty } from '../app/useParty';
 
 type Filter = 'all' | 'package' | 'self-assembled' | 'ski-in';
@@ -157,6 +157,78 @@ function NoCommonDate() {
 }
 
 /**
+ * One trip from a start date to an end date, of any length inside the Party's window. Anyone in the
+ * Party may pick it; the deals are then searched for exactly those dates, on this browser only.
+ * `party` is the Party as it is going, before the dates are narrowed.
+ */
+function TripPicker({ id, party, trip, onApply }: { id: string; party: Party; trip: TripDates | null; onApply: () => void }) {
+  const s = party.settings;
+  const [open, setOpen] = useState(false);
+  const [start, setStart] = useState<string>(trip?.start ?? '');
+  const [end, setEnd] = useState<string>(trip?.end ?? '');
+  useEffect(() => { setStart(trip?.start ?? ''); setEnd(trip?.end ?? ''); }, [trip?.start, trip?.end]);
+
+  // Checked by the Party's own rules, as the server does.
+  let problem = '';
+  try {
+    party.checkTripDates({ start, end });
+  } catch (e) {
+    problem = e instanceof Error ? e.message : String(e);
+  }
+  const outside = !!problem && isIsoDate(start) && isIsoDate(end) && end > start;
+  const members = [...party.members.values()].filter(isComplete);
+  const busy = problem ? [] : party.between({ start, end }).startOptions()[0]!.busy.map((m) => party.members.get(m)?.name ?? m);
+  const nights = problem ? 0 : daysBetween(start, end);
+  const apply = (next: TripDates | null) => {
+    setTrip(id, next);
+    setOpen(false);
+    onApply();
+  };
+  return (
+    <details className="sites more-filters" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <span>Pick start and end dates</span>
+        {trip && <span className="applied">{span(trip.start, trip.end)}</span>}
+      </summary>
+      <div className="body">
+        <p className="help">Any trip between {short(s.windowStart)} and {long(s.windowEnd)}, as long or short as you like. Only you see this; the Party doesn't change.</p>
+        <div className="grid2">
+          <label className="field sub">Start date
+            <input className="input" type="date" value={start} min={s.windowStart} max={addDays(s.windowEnd, -1)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setStart(next);
+                // Moving the start past the end suggests the Party's usual length from there.
+                if (isIsoDate(next) && end <= next) {
+                  const usual = addDays(next, s.tripNights);
+                  setEnd(usual <= s.windowEnd ? usual : s.windowEnd);
+                }
+              }} />
+          </label>
+          <label className="field sub">End date
+            <input className="input" type="date" value={end} min={isIsoDate(start) ? addDays(start, 1) : s.windowStart} max={s.windowEnd} onChange={(e) => setEnd(e.target.value)} />
+          </label>
+        </div>
+        <div className={`result ${problem || busy.length ? 'none' : ''}`} role="status">
+          {outside ? `The dates have to be between ${long(s.windowStart)} and ${long(s.windowEnd)}.` : problem ? `${problem}.` : (
+            <>
+              <b>{nights} {nights === 1 ? 'night' : 'nights'}.</b>{' '}
+              {members.length === 0 ? 'Nobody has filled in their dates yet.'
+                : busy.length === 0 ? `All ${members.length} who filled in can go.`
+                : `${members.length - busy.length} of ${members.length} can go, without ${busy.join(', ')}.`}
+            </>
+          )}
+        </div>
+        <button type="button" className="btn primary" disabled={!!problem || (start === trip?.start && end === trip?.end)} onClick={() => apply({ start, end })}>
+          Show deals for these dates
+        </button>
+        {trip && <button type="button" className="link" onClick={() => apply(null)}>Back to {hasExactDates(s) ? "the Party's dates" : `every ${s.tripNights}-night trip`}</button>}
+      </div>
+    </details>
+  );
+}
+
+/**
  * The admin's extra filters, closed until asked for. "Who is going" leaves members out: the deals
  * are then searched for the dates the rest can all make and priced for that many. It applies on
  * this browser only; the Party itself and what the other members see do not change.
@@ -294,7 +366,7 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
   const d = stay.options.find((o) => o.id === picked) ?? stay.best;
   const lowest = Math.min(...stay.options.map((o) => o.total));
   const inCompare = compare.includes(d.id);
-  const inVote = party.options.has(d.id);
+  const inVote = optionOf(party, d);
   return (
     <article className={`card deal ${arrive === null ? '' : 'arrive'}`} style={arrive === null ? undefined : { '--i': arrive } as CSSProperties}
       onAnimationEnd={(e) => { if (e.target === e.currentTarget) onArrived(); }}>
@@ -371,7 +443,7 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
           {inCompare ? 'In comparison' : 'Add to comparison'}
         </button>
         {isAdmin ? (
-          <button className="btn" disabled={busy} onClick={() => act(inVote ? { type: 'removeOption', optionId: d.id } : { type: 'addOption', dealId: d.id })}>
+          <button className="btn" disabled={busy} onClick={() => act(inVote ? { type: 'removeOption', optionId: inVote.id } : { type: 'addOption', dealId: d.id })}>
             {inVote ? 'Remove from vote' : 'Add to vote'}
           </button>
         ) : <span />}
@@ -381,8 +453,8 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
 }
 
 export default function Deals() {
-  // `party` here is the Party as the deals see it: narrowed to the admin's "who is going" filter when one is on.
-  const { id, party: wholeParty, scope: party, who, isAdmin, error, compare } = useParty();
+  // `party` here is the Party as the deals see it: narrowed to the admin's "who is going" filter and to the picked start and end date, when they are on.
+  const { id, party: wholeParty, going, scope: party, who, trip, isAdmin, error, compare } = useParty();
   const s = party.settings;
   const searched = useMemo(() => candidateStarts(party), [party]);
   const [start, setStart] = useState<string>('all');
@@ -467,7 +539,7 @@ export default function Deals() {
         </div>
         <div className="wrap" style={{ gap: 6 }}>
           {view && <span className="pill light group">Group of {view.people}{who ? ` of ${filled}` : ''}</span>}
-          <span className="pill light">{s.tripNights} nights</span>
+          <span className="pill light">{s.tripNights} {s.tripNights === 1 ? 'night' : 'nights'}{trip ? `, ${span(trip.start, trip.end)}` : ''}</span>
           <span className="pill light">From {s.departureAirport === 'TLV' ? 'Tel Aviv' : s.departureAirport}</span>
           <span className="pill light">{s.destinationCountries.length ? s.destinationCountries.join(', ') : 'Anywhere in Europe'}</span>
           {span2 && <span className="pill light">{ils(span2[0])}–{span2[1].toLocaleString('en-US')} per person</span>}
@@ -510,14 +582,15 @@ export default function Deals() {
             </select>
           </label>
         </div>
-        {isAdmin && <MoreFilters id={id} party={wholeParty} who={who} onApply={() => { setStart('all'); setLimit(PAGE); }} />}
+        <TripPicker id={id} party={going} trip={trip} onApply={() => { setStart('all'); setLimit(PAGE); }} />
+        {isAdmin && <MoreFilters id={id} party={trip ? wholeParty.between(trip) : wholeParty} who={who} onApply={() => { setStart('all'); setLimit(PAGE); }} />}
         {dealsError && <div className="error" role="alert">{dealsError} <button className="btn ghost" onClick={() => void reload()}>Try again</button></div>}
         {!view && !dealsError && <LiftLoader text="Loading the deals…" />}
         {jobs && jobs.pending > 0 && (
           <div className="search-status" role="status">
             <div className="between"><span>Searching the sites: {jobs.done + jobs.failed} of {jobs.total} searches done</span><span>{all.length} deals so far</span></div>
             <SkiProgress share={(jobs.done + jobs.failed) / Math.max(1, jobs.total)} />
-            <span className="small muted">Saturday starts are searched first, then the other days. New deals are added to the list every few seconds.</span>
+            <span className="small muted">{starts.length > 1 && 'Saturday starts are searched first, then the other days. '}New deals are added to the list every few seconds.</span>
           </div>
         )}
         {jobs && jobs.pending === 0 && (
@@ -555,7 +628,7 @@ export default function Deals() {
             </ul>
           </details>
         )}
-        <NoCommonDate />
+        {!trip && <NoCommonDate />}
         {error && <div className="error" role="alert">{error}</div>}
         {view && cards.length === 0 && (
           <p className="help">{all.length === 0
@@ -577,7 +650,7 @@ export default function Deals() {
         Every price is the full trip per person, for {view?.people ?? 2} sharing: flight, lodging, transfer, lift pass, gear and food.
         The transfer is a private vehicle shared by the group of {view?.group ?? 2}; where the transfer site gave no price, the estimate is a typical price for that resort's route, explained in the card's price breakdown.
         Prices come live from each site and are converted to shekels{view ? ` at the rates of ${long(view.rates.date)}` : ''}. Anything a package leaves out is added from another site; “est.” marks a rule-of-thumb figure where no site gave a price.
-        Every start day the group can do is searched, up to {MAX_STARTS} of them, and every offer a site returns for a resort and date is listed (each site returns its 12 cheapest).
+        {trip ? 'Only the dates you picked are searched' : `Every start day the group can do is searched, up to ${MAX_STARTS} of them`}, and every offer a site returns for a resort and date is listed (each site returns its 12 cheapest for a start day).
       </p>
 
       <div className="dock">

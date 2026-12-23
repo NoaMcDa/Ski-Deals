@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { candidateStarts } from './deals';
+import { candidateStarts, optionOf } from './deals';
 import { deserialize, sampleParty, serialize } from './serialize';
+
+describe('the vote option of a deal', () => {
+  it('is found by the deal’s id, or by the id without nights it had before', () => {
+    const p = deserialize(sampleParty());
+    const option = (id: string, nights: number) => ({ id, nights, title: id, resort: 'Val Thorens', country: 'France', start: '2027-02-13', pricePerPersonIls: 5000, kind: 'self-assembled' as const });
+    p.addOption('michal', option('residence~a~20270213', 7));
+    p.addOption('michal', option('residence~b~10n~20270213', 10));
+    expect(optionOf(p, { id: 'residence~a~7n~20270213', nights: 7 })?.id).toBe('residence~a~20270213');
+    // The same stay for 10 nights is another deal, not the one in the vote.
+    expect(optionOf(p, { id: 'residence~a~10n~20270213', nights: 10 })).toBeUndefined();
+    expect(optionOf(p, { id: 'residence~b~10n~20270213', nights: 10 })?.id).toBe('residence~b~10n~20270213');
+  });
+});
 
 describe('sample Party', () => {
   const stored = sampleParty();

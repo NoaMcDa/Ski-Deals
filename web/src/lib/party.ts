@@ -74,11 +74,22 @@ export function tripDays(o: TripOption): IsoDate[] {
   return dateRange(o.start, addDays(o.start, o.nights));
 }
 
+/** A trip's first and last day, departure and return. The number of nights follows from them. */
+export interface TripDates {
+  start: IsoDate;
+  end: IsoDate;
+}
+
+/** Whether the Party's dates are set: the trip fills the whole window, so there is one start date and one end date. */
+export const hasExactDates = (s: Pick<PartySettings, "windowStart" | "windowEnd" | "tripNights">) =>
+  daysBetween(s.windowStart, s.windowEnd) === s.tripNights;
+
 export interface PartySettings {
   title: string;
   description: string;
   windowStart: IsoDate;
   windowEnd: IsoDate;
+  /** The usual trip length: what the deals are searched for until someone picks a start and end date. */
   tripNights: number;
   /** IATA code, e.g. "TLV". */
   departureAirport: string;
@@ -198,6 +209,8 @@ export class Party {
   /** Members can vote only after the admin opens voting. */
   votingOpen = false;
   locked = false;
+  /** True only in a copy made by `between`: its dates are one person's pick, not the Party's own. */
+  picked = false;
 
   constructor(adminId: string, adminName: string, settings: PartySettings) {
     this.settings = validateSettings(settings);
@@ -257,8 +270,8 @@ export class Party {
     if (countries.length && !countries.includes(option.country)) {
       throw new PartyError(`${option.country} is not one of this Party's destinations`);
     }
-    if (option.nights !== this.settings.tripNights) {
-      throw new PartyError(`Option is ${option.nights} nights, the Party wants ${this.settings.tripNights}`);
+    if (!Number.isInteger(option.nights) || option.nights < 1) {
+      throw new PartyError("A trip needs at least one night");
     }
     const window = new Set(this.windowDays());
     if (!isIsoDate(option.start) || !tripDays(option).every((d) => window.has(d))) {
@@ -372,6 +385,25 @@ export class Party {
     for (const id of this.coAdmins) if (keep.has(id)) p.coAdmins.add(id);
     p.votingOpen = this.votingOpen;
     p.locked = this.locked;
+    return p;
+  }
+
+  /** Throws unless the dates are a trip of at least one night inside the window. */
+  checkTripDates({ start, end }: TripDates): void {
+    if (!isIsoDate(start) || !isIsoDate(end)) throw new PartyError("Pick a start date and an end date");
+    if (end <= start) throw new PartyError("The trip has to end after it starts");
+    const { windowStart, windowEnd } = this.settings;
+    if (start < windowStart || end > windowEnd) {
+      throw new PartyError(`Pick dates between ${windowStart} and ${windowEnd}`);
+    }
+  }
+
+  /** A copy for one trip from a start date to an end date: the Party as if those were its only dates. */
+  between(trip: TripDates): Party {
+    this.checkTripDates(trip);
+    const p = this.only(this.members.keys());
+    p.settings = { ...this.settings, windowStart: trip.start, windowEnd: trip.end, tripNights: daysBetween(trip.start, trip.end) };
+    p.picked = true;
     return p;
   }
 

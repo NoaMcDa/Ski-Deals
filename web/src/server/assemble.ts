@@ -7,7 +7,7 @@
  * covers a part (or the site did not answer), a rule-of-thumb estimate is used and the part
  * is marked as an estimate, so a reader can always tell a fetched price from a guess.
  */
-import { addDays, SUPPLIERS_BY_ID, type IsoDate, type PartySettings } from '../lib';
+import { addDays, hasExactDates, SUPPLIERS_BY_ID, type IsoDate, type PartySettings } from '../lib';
 import { orderDeals, PARTS, type Deal, type HiddenStay, type Part, type PartLabel, type Quote } from '../app/deals';
 import { RESORTS_BY_ID } from '../app/resorts';
 import { RESORT_AIRPORT, saysOnSlopes, type Currency, type PartKey, type SearchQuery, type SourceOffer } from './sources/types';
@@ -81,8 +81,9 @@ const ESTIMATE_EUR: Record<Exclude<PartKey, 'lodging'>, (nights: number) => numb
 const round10 = (x: number) => Math.round(x / 10) * 10;
 const safeId = (s: string) => s.replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 60);
 
-export function dealId(o: SourceOffer): string {
-  return `${safeId(o.source)}~${safeId(o.ref)}~${o.start.replaceAll('-', '')}`;
+/** `nights` is the trip's length. It is always in the id, so the same stay for more or fewer nights is another deal whatever the Party's settings are. */
+export function dealId(o: SourceOffer, nights: number): string {
+  return `${safeId(o.source)}~${safeId(o.ref)}~${nights}n~${o.start.replaceAll('-', '')}`;
 }
 
 interface Priced {
@@ -97,10 +98,11 @@ export function hiddenStays(settings: PartySettings, batches: Batch[], meta: Rec
     for (const o of b.offers) {
       const resort = RESORTS_BY_ID[o.resortId];
       const m = meta[o.source];
-      if (!o.noRoom || !resort || !m || out.has(dealId(o))) continue;
+      const id = dealId(o, o.nights);
+      if (!o.noRoom || !resort || !m || out.has(id)) continue;
       if (settings.destinationCountries.length && !settings.destinationCountries.includes(resort.country)) continue;
       if (m.supplierId ? !settings.packageSuppliers.includes(m.supplierId) : !settings.includeSelfAssembled) continue;
-      out.set(dealId(o), { id: dealId(o), title: o.title, resort: resort.name, site: m.name, start: o.start, end: addDays(o.start, o.nights), why: o.noRoom });
+      out.set(id, { id, title: o.title, resort: resort.name, site: m.name, start: o.start, end: addDays(o.start, o.nights), why: o.noRoom });
     }
   }
   return [...out.values()].sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
@@ -112,6 +114,8 @@ export function assembleDeals(
   /** How many people share the transfer vehicle. */
   group = 2,
 ): Deal[] {
+  // With a set start and end date, a stay on a neighbouring changeover day is not the trip that was asked for.
+  const exact = hasExactDates(settings);
   const ils = (o: SourceOffer) => o.pricePerPerson * (rates[o.currency] ?? NaN);
   const eur = rates.EUR;
   // How many people each offer was priced for, so a card can show "total ÷ people = each".
@@ -155,6 +159,7 @@ export function assembleDeals(
         // A site asked about one day may answer with a stay starting the day before or after. When that
         // day is searched too, the stay belongs there, with that week's flight and transfer.
         if (o.start !== start && starts.includes(o.start)) continue;
+        if (exact && (o.start < settings.windowStart || addDays(o.start, o.nights) > settings.windowEnd)) continue;
         if (m.supplierId ? !settings.packageSuppliers.includes(m.supplierId) : !settings.includeSelfAssembled) continue;
         const p = { offer: o, ils: ils(o) };
         if (!Number.isFinite(p.ils) || p.ils <= 0) continue;
@@ -165,7 +170,7 @@ export function assembleDeals(
         const m = meta[sourceId]!;
         const isPackage = !!m.supplierId;
         for (const { offer: o, ils: price } of list.sort((a, b) => a.ils - b.ils)) {
-          const id = dealId(o);
+          const id = dealId(o, settings.tripNights);
           if (seen.has(id)) continue;
           let complete = true;
           const parts: Part[] = PARTS.map((label) => {

@@ -11,17 +11,20 @@ import { press, SnowBurst, useJustClosed } from '../app/Motion';
 type Sort = 'votes' | 'price' | 'snow';
 
 export default function VotePage() {
-  const { id, party, me, act, error } = useParty();
+  const { id, party, scope, me, act, error } = useParty();
   const [sort, setSort] = useState<Sort>('votes');
   const members = [...party.members.values()];
   const done = members.filter(isComplete);
-  const allDeals = useDeals().view?.deals ?? [];
+  const loaded = useDeals().view;
 
   const cards = [...party.options.values()].map((o) => {
     const resort = RESORTS_BY_NAME[o.resort];
     const voters = members.filter((m) => m.votes.get(o.id) === 'yes');
     const fit = fitFor(party, o.start, o.nights, o.pricePerPersonIls);
-    const deals = allDeals.filter((d) => d.resort.name === o.resort && d.start === o.start).length;
+    // The deals loaded here are those of the dates in force in this browser. For an option of other dates or another length they say nothing.
+    const covered = !!loaded && loaded.starts.includes(o.start) && scope.settings.tripNights === o.nights;
+    const found = loaded?.deals.filter((d) => d.resort.name === o.resort && d.start === o.start && d.nights === o.nights).length ?? 0;
+    const deals = covered || found > 0 ? found : null;
     return { o, resort, voters, fit, deals, mine: me.votes.get(o.id) === 'yes' };
   });
   const key: Record<Sort, (c: (typeof cards)[number]) => number> = {
@@ -99,7 +102,7 @@ export default function VotePage() {
               {resort && <span>{altitudeText(resort)}</span>}
               {resort && <span>{slopesText(resort)}</span>}
               {resort && <span>{resort.transfer}</span>}
-              <span>{deals === 1 ? '1 deal found' : `${deals} deals found`} for these dates</span>
+              {deals !== null && <span>{deals === 1 ? '1 deal found' : `${deals} deals found`} for these dates</span>}
             </div>
             <div className="row">
               <span className="row" style={{ gap: 0 }}>

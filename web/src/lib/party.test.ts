@@ -71,7 +71,7 @@ describe("settings", () => {
     expect([...party.members.get("ben")!.priceRangePicks].sort()).toEqual([0, 1]);
   });
 
-  it("options must match suppliers, destinations, length and window", () => {
+  it("options must match suppliers, destinations and window", () => {
     party.addOption("admin", option("a", 3, 4000));
     expect(() => party.addOption("admin", option("b", 3, 4000, "package", "ucpa"))).toThrow(PartyError);
     expect(() => party.addOption("admin", option("c", 25, 4000))).toThrow(PartyError);
@@ -81,6 +81,31 @@ describe("settings", () => {
     party.updateSettings("admin", settings({ destinationCountries: ["France", "Italy"] }));
     expect(() => party.addOption("admin", option("f", 3, 4000, "package", "skideal", "Austria"))).toThrow(PartyError);
     party.addOption("admin", option("g", 3, 4000, "package", "skideal", "Italy"));
+  });
+});
+
+describe("a trip from a start date to an end date", () => {
+  it("takes options of any length inside the window", () => {
+    party.addOption("admin", { ...option("long", 3, 4000), nights: 11 });
+    party.addOption("admin", { ...option("short", 3, 4000), nights: 3 });
+    expect(() => party.addOption("admin", { ...option("none", 3, 4000), nights: 0 })).toThrow(PartyError);
+    expect(() => party.addOption("admin", { ...option("over", 20, 4000), nights: 11 })).toThrow(PartyError);
+  });
+
+  it("gives the Party as if those were its only dates, and leaves the Party alone", () => {
+    fillEveryone();
+    const trip = party.between({ start: D(3), end: D(14) });
+    expect(trip.settings.tripNights).toBe(11);
+    expect(trip.possibleStartDates()).toEqual([D(3)]);
+    // Gal can't go on the 2nd.
+    expect(party.between({ start: D(2), end: D(6) }).startOptions()).toEqual([{ start: D(2), free: ["admin", "ben"], busy: ["gal"] }]);
+    expect(party.settings).toMatchObject({ windowStart: D(1), windowEnd: D(28), tripNights: 6 });
+  });
+
+  it("refuses dates that are missing, backwards or outside the window", () => {
+    for (const [start, end] of [["", D(5)], [D(5), D(5)], [D(9), D(5)], ["2027-01-31", D(5)], [D(20), "2027-03-01"]] as const) {
+      expect(() => party.between({ start, end })).toThrow(PartyError);
+    }
   });
 });
 

@@ -4,7 +4,7 @@
  * plus the deals it picked to compare.
  */
 import { useSyncExternalStore } from 'react';
-import { isComplete, type Party, type PartySettings } from '../lib';
+import { isComplete, type Party, type PartySettings, type TripDates } from '../lib';
 import type { Action, PartyView } from '../server/api';
 import { orderDeals, type Deal, type DealsView } from './deals';
 import { deserialize } from './serialize';
@@ -18,10 +18,12 @@ interface Local {
   version: 2;
   /** Party id -> this browser's member key for it. */
   keys: Record<string, Access>;
-  /** Party id -> deal ids picked for comparison (at most 3). */
+  /** Party id, with the picked trip dates when there are any -> deal ids picked for comparison (at most 3). Each pick of dates has its own, because its deals are other deals. */
   compare: Record<string, string[]>;
   /** Party id -> the members the admin's "who is going" filter keeps. Missing means everyone. Kept on this browser only. */
   who?: Record<string, string[]>;
+  /** Party id -> the start and end date picked on the Deals page. Missing means every date. Kept on this browser only. */
+  trips?: Record<string, TripDates>;
 }
 
 interface State extends Local {
@@ -47,7 +49,11 @@ function loadLocal(): Local {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const s = JSON.parse(raw) as Local;
-      if (s.version === 2) return s;
+      if (s.version === 2) {
+        // Picks saved before the nights were part of every deal's id match no deal any more, and would only fill the 3 places.
+        const compare = Object.fromEntries(Object.entries(s.compare ?? {}).map(([k, ids]) => [k, ids.filter((d) => /~\d+n~\d{8}$/.test(d))]));
+        return { ...s, compare };
+      }
     }
   } catch {
     // Unreadable storage: start empty.
@@ -61,8 +67,8 @@ const listeners = new Set<() => void>();
 function commit(next: State) {
   state = next;
   try {
-    const { version, keys, compare, who } = state;
-    localStorage.setItem(KEY, JSON.stringify({ version, keys, compare, who }));
+    const { version, keys, compare, who, trips } = state;
+    localStorage.setItem(KEY, JSON.stringify({ version, keys, compare, who, trips }));
   } catch {
     // Storage blocked: keys last for this tab only.
   }
@@ -100,7 +106,10 @@ async function api<T>(path: string, init: { method?: string; body?: unknown; key
 function setView(view: PartyView) {
   const errors = { ...state.errors };
   delete errors[view.id];
+  const scope = scopeQuery(view.id);
   commit({ ...state, views: { ...state.views, [view.id]: view }, errors });
+  // A change by the admin can end a filter (picked dates now outside the window): its deals must not stay on screen as the Party's.
+  if (state.deals[view.id] && scopeQuery(view.id) !== scope) dropDeals(view.id);
 }
 
 const partyCache = new WeakMap<object, Party>();
@@ -157,9 +166,12 @@ export async function joinParty(id: string, name: string): Promise<void> {
 }
 
 export async function act(id: string, action: Action): Promise<void> {
-  // A deal found with the "who is going" filter exists only for those members, so the server is told who.
-  const who = action.type === 'addOption' ? whoOf(id) : null;
-  if (who && action.type === 'addOption') action = { ...action, who };
+  // A deal found for some members or for picked dates exists only for those, so the server is told which.
+  if (action.type === 'addOption') {
+    const who = whoOf(id);
+    const trip = tripOf(id);
+    action = { ...action, ...(who ? { who } : {}), ...(trip ? { trip } : {}) };
+  }
   const view = await api<PartyView>(`parties/${encodeURIComponent(id)}/actions`, {
     method: 'POST',
     body: action,
@@ -187,11 +199,19 @@ export function forgetParty(id: string) {
   commit({ ...state, keys, views });
 }
 
+const compareKey = (id: string) => {
+  const trip = tripOf(id);
+  return trip ? `${id}|${trip.start}|${trip.end}` : id;
+};
+
+/** The deals picked for comparison among those of the dates in force. */
+export const compareOf = (id: string): string[] => state.compare[compareKey(id)] ?? [];
+
 export function toggleCompare(partyId: string, dealId: string): boolean {
-  const cur = state.compare[partyId] ?? [];
+  const cur = compareOf(partyId);
   if (!cur.includes(dealId) && cur.length >= 3) return false;
   const next = cur.includes(dealId) ? cur.filter((x) => x !== dealId) : [...cur, dealId];
-  commit({ ...state, compare: { ...state.compare, [partyId]: next } });
+  commit({ ...state, compare: { ...state.compare, [compareKey(partyId)]: next } });
   return true;
 }
 
@@ -211,15 +231,48 @@ export function whoOf(id: string): string[] | null {
   return keep.length >= 2 && keep.length < complete.length ? keep : null;
 }
 
-/** Sets or clears (null) the "who is going" filter, and loads the deals for it. */
+/** The picked start and end date as they apply now, or null for every date. Dates the admin has since moved out of the window no longer apply. */
+export function tripOf(id: string): TripDates | null {
+  const trip = state.trips?.[id];
+  const view = state.views[id];
+  const party = view && partyOf(view);
+  if (!trip || !party) return null;
+  try {
+    party.checkTripDates(trip);
+    return trip;
+  } catch {
+    return null;
+  }
+}
+
+/** Drops the loaded deals, with a change of filter if there is one. useDeals sees that the filters changed and loads the new ones. */
+function dropDeals(id: string, patch: Pick<Local, 'who' | 'trips'> = {}) {
+  const deals = { ...state.deals };
+  delete deals[id];
+  commit({ ...state, ...patch, deals });
+}
+
+/** Sets or clears (null) the "who is going" filter. */
 export function setWho(id: string, ids: string[] | null) {
   const who = { ...state.who };
   if (ids) who[id] = ids;
   else delete who[id];
-  const deals = { ...state.deals };
-  delete deals[id];
-  commit({ ...state, who, deals });
-  void loadDeals(id, true);
+  dropDeals(id, { who });
+}
+
+/** Sets or clears (null) the trip's start and end date. */
+export function setTrip(id: string, trip: TripDates | null) {
+  const trips = { ...state.trips };
+  if (trip) trips[id] = trip;
+  else delete trips[id];
+  dropDeals(id, { trips });
+}
+
+/** The filters in force, as the query the server takes ("&who=…&from=…&to=…"). Empty for none. */
+export function scopeQuery(id: string): string {
+  const who = whoOf(id);
+  const trip = tripOf(id);
+  return (who ? `&who=${encodeURIComponent(who.join(','))}` : '') + (trip ? `&from=${trip.start}&to=${trip.end}` : '');
 }
 
 function setDeals(id: string, view: DealsView) {
@@ -253,16 +306,15 @@ async function patient<T>(ask: () => Promise<T>): Promise<T> {
 export async function loadDeals(id: string, search = true): Promise<void> {
   const path = `parties/${encodeURIComponent(id)}/deals`;
   const key = state.keys[id]?.key;
-  // The filter this load is for. If the admin changes it meanwhile, this load stops showing its answers.
-  const tag = whoOf(id)?.join(',') ?? '';
-  const who = tag ? `&who=${encodeURIComponent(tag)}` : '';
-  const current = () => (whoOf(id)?.join(',') ?? '') === tag;
-  const loop = `${id}|${tag}`;
+  // The filters this load is for. If they change meanwhile, this load stops showing its answers.
+  const scope = scopeQuery(id);
+  const current = () => scopeQuery(id) === scope;
+  const loop = `${id}|${scope}`;
   try {
     // The deals come one start date at a time: each request stays small, and the list fills as they arrive.
     const byStart = new Map<string, Deal[]>();
     const hiddenByStart = new Map<string, NonNullable<DealsView['hidden']>>();
-    let view = await patient(() => api<DealsView>(`${path}?deals=0${who}`, { key }));
+    let view = await patient(() => api<DealsView>(`${path}?deals=0${scope}`, { key }));
     const show = (progress: DealsView) => {
       if (!current()) return;
       const hidden = new Map([...hiddenByStart.values()].flat().map((h) => [h.id, h]));
@@ -272,7 +324,7 @@ export async function loadDeals(id: string, search = true): Promise<void> {
     const fetchDeals = async () => {
       for (const start of view.starts) {
         if (!current()) return;
-        const part = await patient(() => api<DealsView>(`${path}?start=${start}${who}`, { key }));
+        const part = await patient(() => api<DealsView>(`${path}?start=${start}${scope}`, { key }));
         byStart.set(start, part.deals);
         hiddenByStart.set(start, part.hidden ?? []);
         show(part);
@@ -287,7 +339,7 @@ export async function loadDeals(id: string, search = true): Promise<void> {
     try {
       let stale = false;
       for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0 && current(); round++) {
-        show(await patient(() => api<DealsView>(`${path}/refresh?deals=0${who}`, { method: 'POST', key })));
+        show(await patient(() => api<DealsView>(`${path}/refresh?deals=0${scope}`, { method: 'POST', key })));
         stale = true;
         // While the list is still empty, fetch as soon as any site has offers: the first deals should not wait six rounds.
         if (round % DEALS_EVERY === DEALS_EVERY - 1 || (view.deals.length === 0 && view.sources.some((x) => x.offers > 0))) {
@@ -301,8 +353,10 @@ export async function loadDeals(id: string, search = true): Promise<void> {
     }
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
+    // A load for filters that are no longer in force has nothing to say about the ones that are.
+    if (!current()) return;
     commit({ ...state, dealErrors: { ...state.dealErrors, [id]: e.message } });
   }
 }
 
-export const isSearching = (id: string) => searching.has(`${id}|${whoOf(id)?.join(',') ?? ''}`);
+export const isSearching = (id: string) => searching.has(`${id}|${scopeQuery(id)}`);

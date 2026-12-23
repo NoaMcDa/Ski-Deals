@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import source, { layouts, slopeFrom } from './sunweb';
-import { SourceError } from './types';
+import { cheapestPerDay, SourceError, type SourceOffer } from './types';
 import { replay } from './testing';
 import body from './fixtures/sunweb.json?raw';
 import page from './fixtures/sunweb-page.html?raw';
@@ -61,6 +61,14 @@ describe('sunweb', () => {
     }
     expect(slopeFrom(['On the slopes', 'Just 150m from the ski lift']).liftM).toBe(150);
     expect(slopeFrom(['Directly by the slopes', 'Only 20 metres from the ski lift'])).toEqual({ liftM: 20, slopeText: 'Only 20 metres from the ski lift' });
+  });
+
+  it('keeps the stays of the day asked for when a neighbouring day has 12 cheaper ones', () => {
+    const stay = (start: string, pricePerPerson: number) => ({ ref: `${start}-${pricePerPerson}`, start, pricePerPerson }) as SourceOffer;
+    const kept = cheapestPerDay([stay('2027-02-13', 900), ...Array.from({ length: 15 }, (_, i) => stay('2027-02-14', 500 + i)), stay('2027-02-13', 800)]);
+    expect(kept.filter((o) => o.start === '2027-02-13').map((o) => o.pricePerPerson)).toEqual([800, 900]);
+    expect(kept.filter((o) => o.start === '2027-02-14')).toHaveLength(12);
+    expect(kept[0]!.pricePerPerson).toBe(500);
   });
 
   it('returns [] for a resort it does not sell', async () => {
