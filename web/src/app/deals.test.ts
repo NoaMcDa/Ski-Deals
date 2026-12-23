@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Party } from '../lib';
+import { RESORTS } from './resorts';
 import { airlineOf, bookingList, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, liftText, MAX_STARTS, money, quoteText, sortDeals, walkMinutes, type Deal, type Part } from './deals';
 
 const part = (label: Part['label'], over: Partial<Part> = {}): Part =>
@@ -48,9 +49,13 @@ describe('deal details', () => {
     ]);
   });
 
-  it('gives an estimated lift pass no link: it is bought at the resort', () => {
+  it('sends an estimated lift pass to the resort’s own shop, for every resort', () => {
     const d = deal({ isPackage: false, base: 0, parts: [part('Lodging', { price: 2000, source: 'Ski France', title: 'Chalet', url: 'https://x' }), part('Lift pass', { price: 1500, source: 'Estimate', estimate: true })] });
-    expect(bookingList(d).map((b) => [b.label, b.url])).toEqual([['Lodging', 'https://x'], ['Lift pass', undefined]]);
+    const pass = (id: string) => bookingList({ ...d, resort: { ...d.resort, id } })[1]!;
+    expect(pass('zermatt')).toMatchObject({ label: 'Lift pass', site: 'matterhornparadise.ch', estimate: true });
+    for (const r of RESORTS) expect([r.id, pass(r.id).url]).toEqual([r.id, expect.stringMatching(/^https:\/\//)]);
+    // A resort without a known shop gets no link: its pass is bought there.
+    expect(pass('elsewhere').url).toBeUndefined();
   });
 
   it('says how close the stay is to the slopes, in metres, in the site’s words, or not at all', () => {
