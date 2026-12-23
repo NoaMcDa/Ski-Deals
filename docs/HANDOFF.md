@@ -2,7 +2,7 @@
 
 Everything decided and designed so far for the vacation project, for whoever picks it up next.
 
-Status: 5 December 2026. Nothing is built yet. The repository holds only the README, `CODEOWNERS` and this document. All work so far is research and design mockups.
+Status: 24 December 2026. The web app is built and live at https://ski-deals-1xe.pages.dev, with real prices fetched from travel sites. How it works, how to run it and how to release it are in the [README](../README.md); this document keeps the decisions, the research behind them and what is still open.
 
 ## What the project is
 
@@ -11,11 +11,24 @@ Two connected ideas:
 1. **Deal finder.** Find cheap ski trips to France and compare ready-made packages against trips you assemble yourself, at one full price per person.
 2. **Party.** A group coordinates a vacation: an admin opens a Party, members join and enter when they are available and what they can spend, and the app finds the dates and budget that fit everyone. Ski is the first example, but a Party can be any vacation.
 
-The intended flow joins them: once the Party's constraints are locked, the deal finder searches for deals inside the shared dates and budget.
+The two are joined: the deal finder searches the dates that fit the members who filled in, prices stays for that many people, and the admin adds deals to the group's vote.
+
+## What is built
+
+| Area | What it does |
+|---|---|
+| Party | Create and edit a Party, join by invite link with the admin's approval, mark dates and budget ranges, see who fits when, share the admin role, leave or delete |
+| Trip dates | A flexible window with a usual length, or exact dates. Anyone can also look at any start and end date inside the window |
+| Deal finder | Packages and self-assembled trips at one full price per person, with filters, badges, the price breakdown and a comparison of up to three deals |
+| Booking | One link per separate booking, on the supplier's own site. The app takes no payment |
+| Vote | The admin picks options from the deals and opens the vote; members vote for as many as they like |
+| Collectors | Scripts for Google Flights and Pierre & Vacances, which cannot be read from Cloudflare's servers |
 
 ## Deal finder
 
 ### Where deals come from
+
+This is the research from before the build. The sites the app searches today are listed in the README under "Live deals".
 
 Sites marked "verified" came up in a web search on 5 December 2026. Sites marked "from memory" were not confirmed that day, so check they are still active. No prices were checked.
 
@@ -61,6 +74,8 @@ The core problem: a package and a self-assembled trip do not include the same th
 
 ### Deal designs
 
+These mockups came before the app. The list and the comparison are built; the daily email and the flyer are not.
+
 Canvas: https://claude.ai/artifact/XXK8DA5KvxttDMy6CQcfWd (private to the owner; she has to share it before anyone else can open it).
 
 | Screen | What it shows |
@@ -91,25 +106,19 @@ Canvas: https://claude.ai/artifact/H3J4hjUpSwR4oLHg9ipw2A (private to the owner,
 | 2. Fill in constraints | Member | The admin's title and description, a calendar to mark available days (tapping a day toggles it), a minimum-to-maximum budget range |
 | 3. Manage the group | Admin | Dates and budget that fit everyone, member list with who has filled in and who is pending, reminder to pending members, lock and search for deals |
 
-### Assumptions in the mockup, not yet confirmed
+### How the open questions were settled in the app
 
-These were put to the owner as questions and are still open:
-
-| Topic | Assumed in the mockup | Alternative |
-|---|---|---|
-| Budget privacy | Only the admin sees each member's range. Others see the shared range | Everyone sees everything |
-| Joining | By invite link | A sign-in screen (Google, phone, email) |
-| Availability input | Marking days in a calendar, inside a window the admin sets | Free date ranges |
-| After locking | Search for deals inside the shared dates and budget | Stop at the coordination result |
-| No overlap | Not designed | Show the option that fits most members |
+| Topic | In the app today |
+|---|---|
+| Joining | By secret invite link, with no accounts. The admin approves each person |
+| Availability | Marking days in a calendar, as a list of days that work or days that don't |
+| No common date | Shows the dates the most members can make and who would miss each. The admin can limit the search to those |
+| Budget privacy | The Group page shows how many people picked each range, and lists a person's own ranges for the admin and that person |
+| Locking | The rules support a locked Party, but no screen offers it yet |
 
 ## Look and feel
 
-Both canvases share one look. Reuse it unless the owner asks otherwise.
-
-- Hebrew, right to left.
-- Fonts: Heebo for text, Rubik for headings and prices.
-- Colors: ground `#EEF2F6`, ink `#14202B`, muted text `#4A5967`, package and primary action `#1D5A9E`, self-assembled `#9A4A06`, included or best `#1B6B45`, add-on cost `#8A4205`.
+The app is in English and reads left to right. Its colors, type and spacing are defined at the top of `web/src/styles.css`, which is the reference for new screens. The canvases use an earlier Hebrew, right-to-left look.
 
 ## Repository setup
 
@@ -117,18 +126,29 @@ Both canvases share one look. Reuse it unless the owner asks otherwise.
 - `.github/CODEOWNERS` makes the repository owner the owner of every file.
 - The rule is not enforced on repository admins, on purpose: GitHub does not let an author approve their own pull request, so enforcing it would block the owner's own pull requests. She can turn enforcement on if a second approver joins.
 - One collaborator has been invited with write access. The invitation was pending on 5 December 2026.
+- Cloudflare Pages builds every push. A merge into `main` goes live, and a pull request gets its own preview address.
+- The "Workers Builds: ski-deals" check fails on every commit. It belongs to a second Cloudflare project connected to this repository and does not affect the site.
+
+## Decided
+
+- Stack: React and TypeScript with Vite, on Cloudflare Pages, Pages Functions and D1.
+- Deals come from the travel sites live, through one adapter per site, with answers cached and shared by all Parties.
+- Parts that no site prices use a marked estimate: a typical vehicle price per resort for the transfer, and a rule of thumb for the rest.
+- First deliverable: the web app with the Party flow and the deal finder.
+
+## Known gaps
+
+- The snow outlook and other resort facts are approximate sample figures.
+- The site endpoints are mostly undocumented and can change without notice.
+- Trips of different lengths can be voted on together but not compared side by side.
 
 ## Not decided yet
 
-- Tech stack and where the app runs. Nothing has been chosen.
-- Whether deals arrive by scraping, partner feeds or manual entry. The owner has an existing private script that reads live flight prices from Google Flights with a headless browser; that approach worked there and could be reused for the flight component.
-- Whether the first deliverable is the daily email, the web app, or the Party flow.
-- How component prices that a package leaves out (gear, food) are estimated.
-- The open Party questions in the table above.
+- Whether to ask the travel sites for permission or a partnership, which the README advises before opening the app to the public.
+- Whether to build the daily email.
 
 ## Suggested next steps
 
-1. Get the owner's answers to the open Party questions.
-2. Choose the first deliverable and the stack.
-3. Define the deal data model around the six-component basket, since every design depends on it.
-4. Build one real data source end to end (for example flights plus one package site) before adding more.
+1. Settle what members can see of each other's budget and dates, and apply it in the app and the API.
+2. Replace the sample snow figures with a real source.
+3. Disconnect the unused Cloudflare Workers project, so a red check always means a real problem.

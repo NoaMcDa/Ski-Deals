@@ -228,6 +228,22 @@ const WHERE_TO_LOOK: Partial<Record<PartLabel, { site: string; url: string }>> =
   Gear: { site: 'Skiset', url: 'https://www.skiset.com' },
 };
 
+/** Where each resort's lift pass is sold, for when no site gave a live price: the resort's or lift company's own page. */
+const LIFT_PASS_SHOP: Record<string, { site: string; url: string }> = {
+  'val-thorens': { site: 'valthorens.com', url: 'https://ski.valthorens.com/en/find-your-lift-pass' },
+  'les-menuires': { site: 'lesmenuires.com', url: 'https://lesmenuires.com/en/ski-passes' },
+  'la-plagne': { site: 'skipass-laplagne.com', url: 'https://www.skipass-laplagne.com/en' },
+  tignes: { site: 'skipass-tignes.com', url: 'https://www.skipass-tignes.com/en/ski-passes' },
+  livigno: { site: 'skipasslivigno.com', url: 'https://www.skipasslivigno.com/en/skipass-shop-online/' },
+  cervinia: { site: 'cervinia.it', url: 'https://www.cervinia.it/en/shop-e-promo' },
+  'val-gardena': { site: 'valgardena.it', url: 'https://www.valgardena.it/en/winter-holidays-dolomites/ski-passes/' },
+  ischgl: { site: 'ischgl.com', url: 'https://www.ischgl.com/en/winter/operating-times-prices' },
+  soelden: { site: 'soelden.com', url: 'https://www.soelden.com/ski-pass-prices' },
+  'st-anton': { site: 'skiarlberg.at', url: 'https://www.skiarlberg.at/en/st-anton/tickets-season-times/webshop' },
+  zermatt: { site: 'matterhornparadise.ch', url: 'https://www.matterhornparadise.ch/en/book/tickets/ski-pass-winter' },
+  grandvalira: { site: 'grandvalira.com', url: 'https://www.grandvalira.com/en/ski-pass' },
+};
+
 /** Everything a person has to book for this deal, in the order of the trip. Its length is `d.bookings`. */
 export function bookingList(d: Deal): Booking[] {
   const out: Booking[] = [];
@@ -237,7 +253,7 @@ export function bookingList(d: Deal): Booking[] {
   for (const p of d.parts) {
     if (p.included || p.label === 'Food') continue;
     if (p.estimate) {
-      const look = WHERE_TO_LOOK[p.label];
+      const look = p.label === 'Lift pass' ? LIFT_PASS_SHOP[d.resort.id] : WHERE_TO_LOOK[p.label];
       out.push({ label: p.label, what: 'No live price yet', site: look?.site ?? '', price: p.price, estimate: true, ...(look ? { url: look.url } : {}) });
     } else {
       out.push({ label: p.label, what: p.title ?? '', site: p.source, price: p.price, estimate: false, ...(p.url ? { url: p.url } : {}), ...(p.quote ? { quote: p.quote } : {}) });
