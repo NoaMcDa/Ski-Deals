@@ -21,7 +21,7 @@ export default function VotePage() {
     const resort = RESORTS_BY_NAME[o.resort];
     const voters = members.filter((m) => m.votes.get(o.id) === 'yes');
     const fit = fitFor(party, o.start, o.nights, o.pricePerPersonIls);
-    const deals = allDeals.filter((d) => d.resort.name === o.resort && d.start === o.start).length;
+    const deals = allDeals.filter((d) => d.resort.name === o.resort && d.start === o.start && d.nights === o.nights).length;
     return { o, resort, voters, fit, deals, mine: me.votes.get(o.id) === 'yes' };
   });
   const key: Record<Sort, (c: (typeof cards)[number]) => number> = {

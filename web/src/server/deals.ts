@@ -341,7 +341,7 @@ export async function dealsView(party: Party, deps: DealDeps, want: Which = true
   const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
     [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
   return {
-    deals: want ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta, Math.min(8, groupOf(party))) : [],
+    deals: want ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta, Math.min(8, groupOf(party)), party.usualNights) : [],
     hidden: want ? hiddenStays(party.settings, batches, meta) : [],
     starts,
     skiFirst: party.settings.skiInSkiOut !== false,

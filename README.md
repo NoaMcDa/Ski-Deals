@@ -13,8 +13,9 @@ Finds ski deals in France and compares ready-made packages against trips you ass
 
 `web/src/lib/` holds the group logic in TypeScript with no framework, so the web app (and later a server) can share it:
 
-- **Admin settings:** title, description, date window, trip length, departure airport (IATA code), destination countries (empty means any European country, France, Italy and Austria first), which package suppliers to search (`suppliers.ts`, only the ones the app can search live), whether self-assembled trips count, and the per-person price ranges.
+- **Admin settings:** title, description, trip dates (a window with a usual trip length, or an exact start and end date), departure airport (IATA code), destination countries (empty means any European country, France, Italy and Austria first), which package suppliers to search (`suppliers.ts`, only the ones the app can search live), whether self-assembled trips count, and the per-person price ranges.
 - **Dates:** each member marks a whitelist (only these dates work) or a blacklist (every date in the window except these).
+- **Trips of any length:** anyone in the Party can pick a start and end date inside the window on the Deals page (`Party.between`); the deals are then searched for exactly that trip, and options of different lengths can be voted on side by side.
 - **Budget:** each member picks one or more of the admin's price ranges.
 - **Votes:** once the admin opens voting, members vote yes, maybe or no on each trip option, and can take a vote back.
 - **Shortlist:** options that fit every member's dates and budget, ranked by fewest "no" votes, then vote score, then price. If nothing fits everyone, it shows the options that fit the most members and who each one leaves out.
@@ -47,7 +48,7 @@ npx wrangler pages project create ski-deals --production-branch main
 npm run deploy
 ```
 
-Screens: create or edit a Party (date window, trip length, destinations, ski-in/ski-out preference, departure airport, package suppliers, budget ranges), ask to join and wait for approval, fill in your dates and budget, the admin overview with join requests, the vote, the deal finder and a side-by-side comparison.
+Screens: create or edit a Party (flexible or exact trip dates, destinations, ski-in/ski-out preference, departure airport, package suppliers, budget ranges), ask to join and wait for approval, fill in your dates and budget, the admin overview with join requests, the vote, the deal finder and a side-by-side comparison.
 
 ## Live deals
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { PartyError, PREFERRED_COUNTRIES, priceRange, rangeLabel, validateSettings, type PartySettings, type PriceRange } from '../lib';
+import { addDays, daysBetween, hasExactDates, isIsoDate, PartyError, PREFERRED_COUNTRIES, priceRange, rangeLabel, validateSettings, type PartySettings, type PriceRange } from '../lib';
 import { act, ApiError, createParty, partyOf, useAppState } from '../app/store';
 import { AIRPORTS, COUNTRIES, SUPPLIER_DESCRIPTIONS, suppliersFor } from '../app/supplierInfo';
 import { Check, Cross } from '../app/ResortArt';
@@ -32,6 +32,8 @@ export default function PartyForm() {
   const editing = view ? partyOf(view) : null;
   const [s, setS] = useState<PartySettings>(() =>
     editing ? { ...structuredClone(editing.settings), skiInSkiOut: editing.settings.skiInSkiOut ?? true } : defaults());
+  // Exact dates are a window the trip fills completely, so the Party keeps one shape for both.
+  const [exact, setExact] = useState(() => !!editing && hasExactDates(editing.settings));
   const [adminName, setAdminName] = useState('');
   const [newMin, setNewMin] = useState('');
   const [newMax, setNewMax] = useState('');
@@ -57,6 +59,23 @@ export default function PartyForm() {
   const toggleCountry = (c: string) =>
     set({ destinationCountries: s.destinationCountries.includes(c) ? s.destinationCountries.filter((x) => x !== c) : [...s.destinationCountries, c] });
 
+  /** Sets the start or end date. With exact dates the number of nights follows from them. */
+  function setWindow(patch: Partial<Pick<PartySettings, 'windowStart' | 'windowEnd'>>, asExact = exact) {
+    const next = { windowStart: s.windowStart, windowEnd: s.windowEnd, ...patch };
+    if (asExact && isIsoDate(next.windowStart) && isIsoDate(next.windowEnd)) {
+      // A start moved past the end carries the end with it.
+      if (patch.windowStart && next.windowEnd <= next.windowStart) next.windowEnd = addDays(next.windowStart, s.tripNights);
+      set({ ...next, tripNights: daysBetween(next.windowStart, next.windowEnd) });
+    } else set(next);
+  }
+
+  function pickExact(on: boolean) {
+    if (on === exact) return;
+    setExact(on);
+    // Coming from a window, start from one trip of the length picked so far.
+    if (on && isIsoDate(s.windowStart)) setWindow({ windowEnd: addDays(s.windowStart, s.tripNights) }, true);
+  }
+
   function addRange() {
     const lo = Number(newMin.replace(/[^\d]/g, ''));
     const hi = Number(newMax.replace(/[^\d]/g, ''));
@@ -79,6 +98,7 @@ export default function PartyForm() {
     setBusy(true);
     try {
       if (!editing && !adminName.trim()) throw new PartyError('Add your name so members know who the admin is');
+      if (exact && s.windowEnd <= s.windowStart) throw new PartyError('The trip has to end after it starts');
       const clean = validateSettings(s);
       if (editing && id) {
         await act(id, { type: 'updateSettings', settings: clean });
@@ -134,27 +154,35 @@ export default function PartyForm() {
         </label>
 
         <div className="stack">
-          <div className="label">Possible date window</div>
+          <div className="label" id="when">Trip dates</div>
+          <div className="segmented" role="radiogroup" aria-labelledby="when">
+            <button type="button" role="radio" aria-checked={!exact} onClick={() => pickExact(false)}>Flexible</button>
+            <button type="button" role="radio" aria-checked={exact} onClick={() => pickExact(true)}>Exact dates</button>
+          </div>
           <div className="grid2">
-            <label className="field sub">From
-              <input className="input" type="date" value={s.windowStart} onChange={(e) => set({ windowStart: e.target.value })} />
+            <label className="field sub">{exact ? 'Start date' : 'Earliest start'}
+              <input className="input" type="date" value={s.windowStart} onChange={(e) => setWindow({ windowStart: e.target.value })} />
             </label>
-            <label className="field sub">To
-              <input className="input" type="date" value={s.windowEnd} min={s.windowStart} onChange={(e) => set({ windowEnd: e.target.value })} />
+            <label className="field sub">{exact ? 'End date' : 'Latest end'}
+              <input className="input" type="date" value={s.windowEnd} min={s.windowStart} onChange={(e) => setWindow({ windowEnd: e.target.value })} />
             </label>
           </div>
+          <p className="small muted">{exact
+            ? s.tripNights > 0 ? `${s.tripNights} ${s.tripNights === 1 ? 'night' : 'nights'}. Deals are searched for these dates only.` : 'The trip has to end after it starts.'
+            : 'Members mark the days they can go inside these dates.'}</p>
         </div>
 
-        <div className="stack">
-          <div className="label" id="len">Trip length</div>
+        {!exact && <div className="stack">
+          <div className="label" id="len">Usual trip length</div>
           <div className="wrap" role="group" aria-labelledby="len">
-            {NIGHTS.map((n) => (
+            {(NIGHTS.includes(s.tripNights) ? NIGHTS : [...NIGHTS, s.tripNights].filter((n) => n > 0).sort((a, b) => a - b)).map((n) => (
               <button type="button" key={n} className={`chip ${s.tripNights === n ? 'on' : ''}`} aria-pressed={s.tripNights === n} onClick={() => set({ tripNights: n })}>
                 {n} nights
               </button>
             ))}
           </div>
-        </div>
+          <p className="small muted">Deals are searched for this length first. On the Deals page anyone can pick another start and end date.</p>
+        </div>}
 
         <div className="stack">
           <div className="label" id="where">Where to</div>

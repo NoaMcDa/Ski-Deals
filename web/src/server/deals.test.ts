@@ -36,6 +36,18 @@ describe('live deals', () => {
     expect(v.sources.find((s) => s.id === 'flights')!.pending).toBe(2);
   });
 
+  it('with a set start and end date, leaves out stays that reach past them', async () => {
+    const stays = (window: Partial<Party['settings']>) => {
+      const { party, deps, run } = setup(window);
+      deps.sources = [{ ...fakeSources()[2]!, search: async (q) => ['2027-02-13', '2027-02-14'].map((start) => ({
+        source: 'residence', ref: start, resortId: q.resortId, start, nights: 7, title: start, includes: ['lodging'], pricePerPerson: 400, currency: 'EUR', url: 'https://residence.example/x' })) }];
+      return run().then(() => dealsView(party, deps)).then((v) => [...new Set(v.deals.map((d) => d.start))]);
+    };
+    expect(await stays({ windowStart: '2027-02-13', windowEnd: '2027-02-20' })).toEqual(['2027-02-13']);
+    // Inside a longer window the neighbouring day is a trip the group can take.
+    expect(await stays({ windowStart: '2027-02-13', windowEnd: '2027-02-21' })).toEqual(['2027-02-13', '2027-02-14']);
+  });
+
   it('builds full per-person prices in shekels from several sites', async () => {
     const { run } = setup();
     const v = await run();

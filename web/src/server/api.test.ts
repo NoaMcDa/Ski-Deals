@@ -159,6 +159,41 @@ describe('Party API', () => {
     expect(added.body.party.members).toHaveLength(5);
   });
 
+  it('finds and adds deals for any start and end date, of any length', async () => {
+    const { call, id, adminKey } = await setup();
+    const act = (action: unknown, key: string) => call('POST', `parties/${id}/actions`, action, key);
+    const j = await call('POST', `parties/${id}/join`, { name: 'Yoav' });
+    await act({ type: 'approve', memberId: j.body.memberId }, adminKey);
+    const search = async (query: string, key: string) => {
+      let v = (await call('POST', `parties/${id}/deals/refresh?${query}`, undefined, key)).body;
+      while (v.jobs.pending > 0) v = (await call('POST', `parties/${id}/deals/refresh?${query}`, undefined, key)).body;
+      return v;
+    };
+    // Any member may look; the Party's own length is 7 nights, this trip is 10.
+    const long = await search('from=2027-02-04&to=2027-02-14', j.body.key);
+    expect(long.starts).toEqual(['2027-02-04']);
+    expect(long.deals.length).toBeGreaterThan(0);
+    expect(long.deals.every((d: any) => d.start === '2027-02-04' && d.end === '2027-02-14' && d.nights === 10)).toBe(true);
+
+    // The same stay for 3 nights and for the usual 7 are other deals, so all three can be voted on.
+    const brief = await search('from=2027-02-04&to=2027-02-07', adminKey);
+    const usual = await search('from=2027-02-04&to=2027-02-11', adminKey);
+    expect(new Set([long, brief, usual].map((v) => v.deals[0].id)).size).toBe(3);
+    const trip = { start: '2027-02-04', end: '2027-02-14' };
+    expect((await act({ type: 'addOption', dealId: long.deals[0].id }, adminKey)).status).toBe(400);
+    expect((await act({ type: 'addOption', dealId: long.deals[0].id, trip }, j.body.key)).status).toBe(403);
+    expect((await act({ type: 'addOption', dealId: long.deals[0].id, trip }, adminKey)).status).toBe(200);
+    await act({ type: 'addOption', dealId: brief.deals[0].id, trip: { start: '2027-02-04', end: '2027-02-07' } }, adminKey);
+    // A trip of the usual length has the id it has without picked dates.
+    const added = await act({ type: 'addOption', dealId: usual.deals[0].id }, adminKey);
+    expect(added.body.party.options.map((o: any) => o.nights)).toEqual([10, 3, 7]);
+    expect(added.body.party.settings.tripNights).toBe(7);
+
+    for (const bad of ['from=2027-02-04', 'from=2027-02-14&to=2027-02-04', 'from=2027-01-20&to=2027-02-04', 'from=x&to=y']) {
+      expect((await call('GET', `parties/${id}/deals?${bad}`, undefined, adminKey)).status).toBe(400);
+    }
+  });
+
   it('lets a member leave, and only the admin delete the Party', async () => {
     const { call, id, adminKey, store } = await setup();
     const joined = await call('POST', `parties/${id}/join`, { name: 'Yoav' });
