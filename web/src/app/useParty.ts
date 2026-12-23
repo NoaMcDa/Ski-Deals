@@ -1,7 +1,7 @@
 import { useParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import type { Action } from '../server/api';
-import { act as send, ApiError, loadDeals, partyOf, tripOf, useAppState, whoOf } from './store';
+import { act as send, ApiError, compareOf, loadDeals, partyOf, scopeQuery, tripOf, useAppState, whoOf } from './store';
 
 /**
  * The Party in the URL as this browser's member sees it, and a safe way to change it.
@@ -43,15 +43,16 @@ export function useParty() {
     }
   }
 
-  return { id, view, party, going, scope, who, trip, me, isAdmin, act, busy, error, setError, compare: state.compare[id] ?? [] };
+  return { id, view, party, going, scope, who, trip, me, isAdmin, act, busy, error, setError, compare: compareOf(id) };
 }
 
-/** The Party's live deals. Loads them on first use; with `search`, also runs any searches still pending. */
+/** The Party's live deals. Loads them on first use and whenever the filters in force change; with `search`, also runs any searches still pending. */
 export function useDeals(search = false) {
   const { id = '' } = useParams();
   const state = useAppState();
+  const filters = scopeQuery(id);
   useEffect(() => {
     if (id) void loadDeals(id, search);
-  }, [id, search]);
+  }, [id, search, filters]);
   return { view: state.deals[id], error: state.dealErrors[id] ?? null, reload: () => loadDeals(id, true) };
 }

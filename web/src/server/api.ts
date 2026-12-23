@@ -8,7 +8,7 @@
  * of each key. People who join wait as pending until the admin approves them.
  */
 import { isComplete, Party, PartyError, type DateMode, type IsoDate, type PartySettings, type TripDates } from '../lib';
-import { toOption } from '../app/deals';
+import { optionOf, toOption } from '../app/deals';
 import { collectNext, collectPlan, collectResult, dealsView, findDeal, refreshDeals, type DealDeps } from './deals';
 import { deserialize, sampleParty, serialize, type StoredParty } from '../app/serialize';
 
@@ -261,6 +261,7 @@ export async function applyAction(store: PartyStore, id: string, key: string | n
         const scope = action.trip ? going.between({ start: String(action.trip.start), end: String(action.trip.end) }) : going;
         const deal = await findDeal(scope, String(action.dealId), deals);
         if (!deal) throw new PartyError('That deal is no longer on offer. Refresh the deals.');
+        if (optionOf(p, deal)) throw new PartyError('That deal is already in the vote');
         p.addOption(actor, toOption(deal));
         break;
       }

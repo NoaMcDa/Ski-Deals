@@ -189,6 +189,13 @@ describe('Party API', () => {
     expect(added.body.party.options.map((o: any) => o.nights)).toEqual([10, 3, 7]);
     expect(added.body.party.settings.tripNights).toBe(7);
 
+    // Whatever the admin sets as the usual length afterwards, a deal and its option stay the same.
+    const settings = added.body.party.settings;
+    await act({ type: 'updateSettings', settings: { ...settings, tripNights: 10 } }, adminKey);
+    expect((await search('from=2027-02-04&to=2027-02-14', adminKey)).deals[0].id).toBe(long.deals[0].id);
+    const twice = await act({ type: 'addOption', dealId: long.deals[0].id, trip }, adminKey);
+    expect([twice.status, twice.body.error]).toEqual([400, 'That deal is already in the vote']);
+
     for (const bad of ['from=2027-02-04', 'from=2027-02-14&to=2027-02-04', 'from=2027-01-20&to=2027-02-04', 'from=x&to=y']) {
       expect((await call('GET', `parties/${id}/deals?${bad}`, undefined, adminKey)).status).toBe(400);
     }

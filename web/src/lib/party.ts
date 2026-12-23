@@ -209,12 +209,11 @@ export class Party {
   /** Members can vote only after the admin opens voting. */
   votingOpen = false;
   locked = false;
-  /** The Party's own trip length. Differs from settings.tripNights only in a copy made by `between`. */
-  usualNights: number;
+  /** True only in a copy made by `between`: its dates are one person's pick, not the Party's own. */
+  picked = false;
 
   constructor(adminId: string, adminName: string, settings: PartySettings) {
     this.settings = validateSettings(settings);
-    this.usualNights = this.settings.tripNights;
     this.adminId = adminId;
     this.members.set(adminId, newMember(adminId, adminName));
   }
@@ -241,7 +240,6 @@ export class Party {
     const next = validateSettings(settings);
     const oldRanges = this.settings.priceRanges;
     this.settings = next;
-    this.usualNights = next.tripNights;
     for (const m of this.members.values()) {
       const picks = new Set<number>();
       for (const i of m.priceRangePicks) {
@@ -405,7 +403,7 @@ export class Party {
     this.checkTripDates(trip);
     const p = this.only(this.members.keys());
     p.settings = { ...this.settings, windowStart: trip.start, windowEnd: trip.end, tripNights: daysBetween(trip.start, trip.end) };
-    p.usualNights = this.usualNights;
+    p.picked = true;
     return p;
   }
 

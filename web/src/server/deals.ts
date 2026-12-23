@@ -162,6 +162,12 @@ function states(jobs: Job[], cached: Map<string, CacheRow>, now: number): Map<st
 const isRemote = (s: Source) => !!(s.browser || s.offsite);
 
 const wantKey = (jobKey: string) => `want:${jobKey}`;
+/**
+ * A note for dates someone picked on the Deals page. The collector reads these only when nothing
+ * the Parties' own dates need is waiting, and drops them after LATER_MS: a pick is often just a look.
+ */
+const laterKey = (jobKey: string) => `later:${jobKey}`;
+const LATER_MS = 3 * 24 * 3600_000;
 
 /** Rows that are read on every request: the exchange rates and each rate-limited site's usage. */
 const sideKeys = (sources: readonly Source[]) => [FX_KEY, ...sources.filter((s) => s.limits).map((s) => limitKey(s.id))];
@@ -242,7 +248,7 @@ async function load(deps: DealDeps, jobs: Job[], want: Which, now: number, sync 
   } else {
     const [rest, notes] = await Promise.all([
       rows(cache, jobs.filter((j) => !wanted(j)).map((j) => j.key), true),
-      rows(cache, jobs.filter((j) => isRemote(j.source)).map((j) => wantKey(j.key)), true),
+      rows(cache, jobs.filter((j) => isRemote(j.source)).flatMap((j) => [wantKey(j.key), laterKey(j.key)]), true),
     ]);
     for (const r of rest.values()) light.set(r.key, lightOf(r));
     wants = new Set(notes.keys());
@@ -331,9 +337,10 @@ export async function dealsView(party: Party, deps: DealDeps, want: Which = true
     if (row?.error) src.lastError = row.error;
     perSource.set(j.source.id, src);
     // Leave a note for the collector: this search is wanted.
-    if (isRemote(j.source) && st !== 'done' && !cached.has(wantKey(j.key)) && wants++ < MAX_WANTS) {
-      await deps.cache.put({ key: wantKey(j.key), fetchedAt: new Date(now).toISOString(), data: { source: j.source.id, jobKey: j.key, q: j.q }, error: null });
-      loaded.noteWant(wantKey(j.key));
+    const noteKey = party.picked ? laterKey(j.key) : wantKey(j.key);
+    if (isRemote(j.source) && st !== 'done' && !cached.has(wantKey(j.key)) && !cached.has(noteKey) && wants++ < MAX_WANTS) {
+      await deps.cache.put({ key: noteKey, fetchedAt: new Date(now).toISOString(), data: { source: j.source.id, jobKey: j.key, q: j.q }, error: null });
+      loaded.noteWant(noteKey);
     }
   }
   await loaded.save();
@@ -341,7 +348,7 @@ export async function dealsView(party: Party, deps: DealDeps, want: Which = true
   const meta: Record<string, SourceMeta> = Object.fromEntries(deps.sources.map((s) =>
     [s.id, { id: s.id, name: s.name, website: s.website, ...(s.supplierId ? { supplierId: s.supplierId } : {}) }]));
   return {
-    deals: want ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta, Math.min(8, groupOf(party)), party.usualNights) : [],
+    deals: want ? assembleDeals(party.settings, starts, batches, rates.perUnit, meta, Math.min(8, groupOf(party))) : [],
     hidden: want ? hiddenStays(party.settings, batches, meta) : [],
     starts,
     skiFirst: party.settings.skiInSkiOut !== false,
@@ -486,21 +493,35 @@ export async function collectNext(sourceId: string, deps: DealDeps): Promise<{ j
       ? { job: null, reason: 'too soon after the last page', retryAt: new Date(gapEnds).toISOString() }
       : { job: null, reason: 'daily limit reached' };
   }
-  const wants = await deps.cache.list(`want:${sourceId}|`, 50);
-  const answers = await rows(deps.cache, wants.map((w) => (w.data as Want).jobKey));
-  for (const w of wants) {
+  for (const prefix of ['want', 'later']) {
+    const job = await nextOf(await deps.cache.list(`${prefix}:${sourceId}|`, 50), source, usage, now, deps);
+    if (job) return { job };
+  }
+  return { job: null, reason: 'nothing is wanted' };
+}
+
+/** The first of these notes that still needs an answer, as a job for the collector. Clears the notes that need none. */
+async function nextOf(notes: CacheRow[], source: Source, usage: Usage, now: number, deps: DealDeps): Promise<CollectJob | null> {
+  const answers = await rows(deps.cache, notes.map((w) => (w.data as Want).jobKey));
+  let dropped = 0;
+  for (const w of notes) {
     const want = w.data as Want;
+    if (w.key === laterKey(want.jobKey) && now - Date.parse(w.fetchedAt) > LATER_MS) {
+      // The database allows few queries per request; what is left goes next time.
+      if (dropped++ < 20) await deps.cache.remove(w.key);
+      continue;
+    }
     // Someone may have filled it meanwhile, or it was tried and failed a moment ago.
-    const st = collectState(answers.get(want.jobKey), now, limits);
+    const st = collectState(answers.get(want.jobKey), now, source.limits);
     if (st !== 'pending') {
       if (st === 'done') await deps.cache.remove(w.key);
       continue;
     }
-    await noteAsk(deps.cache, sourceId, usage, now);
+    await noteAsk(deps.cache, source.id, usage, now);
     const b = source.browser;
-    return { job: { key: want.jobKey, q: want.q, ...(b ? { url: b.url(want.q), rowsScript: b.rowsScript, readyText: b.readyText, blockedText: b.blockedText } : {}) } };
+    return { key: want.jobKey, q: want.q, ...(b ? { url: b.url(want.q), rowsScript: b.rowsScript, readyText: b.readyText, blockedText: b.blockedText } : {}) };
   }
-  return { job: null, reason: 'nothing is wanted' };
+  return null;
 }
 
 /** Notes one plan request may leave: the database allows few queries per request, so the collector asks again while some are left. */
@@ -577,7 +598,8 @@ function cleanOffers(raw: unknown, source: Source, q: SearchQuery): SourceOffer[
 export async function collectResult(sourceId: string, body: { key?: unknown; rows?: unknown; offers?: unknown; blocked?: unknown; error?: unknown }, deps: DealDeps) {
   const source = deps.sources.find((s) => s.id === sourceId);
   const key = String(body.key ?? '');
-  const want = (await deps.cache.getMany([wantKey(key)]))[0]?.data as Want | undefined;
+  const notes = await deps.cache.getMany([wantKey(key), laterKey(key)]);
+  const want = notes[0]?.data as Want | undefined;
   if (!source || !isRemote(source) || !want || want.source !== sourceId) return { stored: false, reason: 'no such job' };
   const nowDate = deps.now?.() ?? new Date();
   const now = nowDate.getTime();
@@ -591,7 +613,7 @@ export async function collectResult(sourceId: string, body: { key?: unknown; row
     row = { key, fetchedAt: nowDate.toISOString(), data, error: null };
   }
   await deps.cache.put(row);
-  if (!row.error) await deps.cache.remove(wantKey(key));
+  if (!row.error) for (const n of notes) await deps.cache.remove(n.key);
   if (source.limits) {
     const usage = usageOf((await deps.cache.getMany([limitKey(sourceId)]))[0]);
     // Only a robot check pauses the source; a page that failed to load is simply tried later.

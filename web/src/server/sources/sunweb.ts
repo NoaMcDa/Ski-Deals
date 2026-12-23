@@ -17,7 +17,7 @@
  * accommodation: 5 in one unit finds large apartments, 3 + 2 finds hotels and smaller apartments.
  * Each accommodation keeps its cheapest layout. One search = 1 page request + 1 per layout.
  */
-import { photo, saysOnSlopes, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
+import { cheapestPerDay, photo, saysOnSlopes, SourceError, type PartKey, type Source, type SourceOffer, type SearchQuery, type SourceContext } from './types';
 import { getJson, getText } from './http';
 
 const ID = 'sunweb';
@@ -162,7 +162,7 @@ const source: Source = {
         if ((best.get(o.ref)?.pricePerPerson ?? Infinity) > o.pricePerPerson) best.set(o.ref, o);
       }
     }
-    return [...best.values()].sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);
+    return cheapestPerDay([...best.values()]);
   },
 };
 

@@ -4,7 +4,7 @@ import { addDays, daysBetween, hasExactDates, isComplete, isIsoDate, type Party,
 import { ils, long, short, span, weekdayMon0 } from '../app/format';
 import { sharedSpan } from '../app/fit';
 import {
-  airlineOf, bookingList, bookingsText, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, quoteText, sortDeals,
+  airlineOf, bookingList, bookingsText, candidateStarts, dealFileName, dealMarkdown, groupStays, includedText, isSkiIn, liftText, MAX_STARTS, optionOf, quoteText, sortDeals,
   type Deal, type DealSort, type DealsView, type PartLabel, type Stay,
 } from '../app/deals';
 import { Icon, type IconName } from '../app/ResortArt';
@@ -366,7 +366,7 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
   const d = stay.options.find((o) => o.id === picked) ?? stay.best;
   const lowest = Math.min(...stay.options.map((o) => o.total));
   const inCompare = compare.includes(d.id);
-  const inVote = party.options.has(d.id);
+  const inVote = optionOf(party, d);
   return (
     <article className={`card deal ${arrive === null ? '' : 'arrive'}`} style={arrive === null ? undefined : { '--i': arrive } as CSSProperties}
       onAnimationEnd={(e) => { if (e.target === e.currentTarget) onArrived(); }}>
@@ -443,7 +443,7 @@ function StayCard({ stay, arrive, onArrived, rates, compact = false, rooms }: {
           {inCompare ? 'In comparison' : 'Add to comparison'}
         </button>
         {isAdmin ? (
-          <button className="btn" disabled={busy} onClick={() => act(inVote ? { type: 'removeOption', optionId: d.id } : { type: 'addOption', dealId: d.id })}>
+          <button className="btn" disabled={busy} onClick={() => act(inVote ? { type: 'removeOption', optionId: inVote.id } : { type: 'addOption', dealId: d.id })}>
             {inVote ? 'Remove from vote' : 'Add to vote'}
           </button>
         ) : <span />}
@@ -650,7 +650,7 @@ export default function Deals() {
         Every price is the full trip per person, for {view?.people ?? 2} sharing: flight, lodging, transfer, lift pass, gear and food.
         The transfer is a private vehicle shared by the group of {view?.group ?? 2}; where the transfer site gave no price, the estimate is a typical price for that resort's route, explained in the card's price breakdown.
         Prices come live from each site and are converted to shekels{view ? ` at the rates of ${long(view.rates.date)}` : ''}. Anything a package leaves out is added from another site; “est.” marks a rule-of-thumb figure where no site gave a price.
-        {trip ? 'Only the dates you picked are searched' : `Every start day the group can do is searched, up to ${MAX_STARTS} of them`}, and every offer a site returns for a resort and date is listed (each site returns its 12 cheapest).
+        {trip ? 'Only the dates you picked are searched' : `Every start day the group can do is searched, up to ${MAX_STARTS} of them`}, and every offer a site returns for a resort and date is listed (each site returns its 12 cheapest for a start day).
       </p>
 
       <div className="dock">

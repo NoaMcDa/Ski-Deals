@@ -18,7 +18,7 @@ interface Local {
   version: 2;
   /** Party id -> this browser's member key for it. */
   keys: Record<string, Access>;
-  /** Party id -> deal ids picked for comparison (at most 3). */
+  /** Party id, with the picked trip dates when there are any -> deal ids picked for comparison (at most 3). Each pick of dates has its own, because its deals are other deals. */
   compare: Record<string, string[]>;
   /** Party id -> the members the admin's "who is going" filter keeps. Missing means everyone. Kept on this browser only. */
   who?: Record<string, string[]>;
@@ -49,7 +49,11 @@ function loadLocal(): Local {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const s = JSON.parse(raw) as Local;
-      if (s.version === 2) return s;
+      if (s.version === 2) {
+        // Picks saved before the nights were part of every deal's id match no deal any more, and would only fill the 3 places.
+        const compare = Object.fromEntries(Object.entries(s.compare ?? {}).map(([k, ids]) => [k, ids.filter((d) => /~\d+n~\d{8}$/.test(d))]));
+        return { ...s, compare };
+      }
     }
   } catch {
     // Unreadable storage: start empty.
@@ -102,7 +106,10 @@ async function api<T>(path: string, init: { method?: string; body?: unknown; key
 function setView(view: PartyView) {
   const errors = { ...state.errors };
   delete errors[view.id];
+  const scope = scopeQuery(view.id);
   commit({ ...state, views: { ...state.views, [view.id]: view }, errors });
+  // A change by the admin can end a filter (picked dates now outside the window): its deals must not stay on screen as the Party's.
+  if (state.deals[view.id] && scopeQuery(view.id) !== scope) dropDeals(view.id);
 }
 
 const partyCache = new WeakMap<object, Party>();
@@ -192,11 +199,19 @@ export function forgetParty(id: string) {
   commit({ ...state, keys, views });
 }
 
+const compareKey = (id: string) => {
+  const trip = tripOf(id);
+  return trip ? `${id}|${trip.start}|${trip.end}` : id;
+};
+
+/** The deals picked for comparison among those of the dates in force. */
+export const compareOf = (id: string): string[] => state.compare[compareKey(id)] ?? [];
+
 export function toggleCompare(partyId: string, dealId: string): boolean {
-  const cur = state.compare[partyId] ?? [];
+  const cur = compareOf(partyId);
   if (!cur.includes(dealId) && cur.length >= 3) return false;
   const next = cur.includes(dealId) ? cur.filter((x) => x !== dealId) : [...cur, dealId];
-  commit({ ...state, compare: { ...state.compare, [partyId]: next } });
+  commit({ ...state, compare: { ...state.compare, [compareKey(partyId)]: next } });
   return true;
 }
 
@@ -230,32 +245,31 @@ export function tripOf(id: string): TripDates | null {
   }
 }
 
-/** Saves a change of filter, drops the deals of the old one and loads those of the new one. */
-function refilter(id: string, patch: Pick<Local, 'who' | 'trips'>) {
+/** Drops the loaded deals, with a change of filter if there is one. useDeals sees that the filters changed and loads the new ones. */
+function dropDeals(id: string, patch: Pick<Local, 'who' | 'trips'> = {}) {
   const deals = { ...state.deals };
   delete deals[id];
   commit({ ...state, ...patch, deals });
-  void loadDeals(id, true);
 }
 
-/** Sets or clears (null) the "who is going" filter, and loads the deals for it. */
+/** Sets or clears (null) the "who is going" filter. */
 export function setWho(id: string, ids: string[] | null) {
   const who = { ...state.who };
   if (ids) who[id] = ids;
   else delete who[id];
-  refilter(id, { who });
+  dropDeals(id, { who });
 }
 
-/** Sets or clears (null) the trip's start and end date, and loads the deals for them. */
+/** Sets or clears (null) the trip's start and end date. */
 export function setTrip(id: string, trip: TripDates | null) {
   const trips = { ...state.trips };
   if (trip) trips[id] = trip;
   else delete trips[id];
-  refilter(id, { trips });
+  dropDeals(id, { trips });
 }
 
 /** The filters in force, as the query the server takes ("&who=…&from=…&to=…"). Empty for none. */
-function scopeQuery(id: string): string {
+export function scopeQuery(id: string): string {
   const who = whoOf(id);
   const trip = tripOf(id);
   return (who ? `&who=${encodeURIComponent(who.join(','))}` : '') + (trip ? `&from=${trip.start}&to=${trip.end}` : '');
@@ -339,6 +353,8 @@ export async function loadDeals(id: string, search = true): Promise<void> {
     }
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;
+    // A load for filters that are no longer in force has nothing to say about the ones that are.
+    if (!current()) return;
     commit({ ...state, dealErrors: { ...state.dealErrors, [id]: e.message } });
   }
 }

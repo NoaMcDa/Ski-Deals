@@ -343,6 +343,15 @@ export function inRanges(price: number, ranges: PriceRange[]): boolean {
   return ranges.some((r) => r.minIls <= price && price <= r.maxIls);
 }
 
+/**
+ * The vote option made from this deal, if there is one. Options added before the nights were part
+ * of every deal's id have an id without them, so those are matched by the nights they hold.
+ */
+export function optionOf(party: Party, d: Pick<Deal, 'id' | 'nights'>): TripOption | undefined {
+  const old = party.options.get(d.id.replace(/~\d+n~(?=\d{8}$)/, '~'));
+  return party.options.get(d.id) ?? (old?.nights === d.nights ? old : undefined);
+}
+
 export function toOption(d: Deal): TripOption {
   return {
     id: d.id,

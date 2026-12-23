@@ -7,6 +7,9 @@ import { Check, Cross } from '../app/ResortArt';
 
 const NIGHTS = [4, 5, 6, 7, 8, 10];
 
+/** A real date in a sensible year. While a year is being typed, the browser reports dates such as 0202-02-01. */
+const isTripDate = (d: string) => isIsoDate(d) && d >= '2020' && d < '2100';
+
 function defaults(): PartySettings {
   const all = suppliersFor('TLV').map((s) => s.id);
   return {
@@ -34,6 +37,8 @@ export default function PartyForm() {
     editing ? { ...structuredClone(editing.settings), skiInSkiOut: editing.settings.skiInSkiOut ?? true } : defaults());
   // Exact dates are a window the trip fills completely, so the Party keeps one shape for both.
   const [exact, setExact] = useState(() => !!editing && hasExactDates(editing.settings));
+  // The window and length from before "Exact dates" was picked, to put back if the admin changes their mind.
+  const [flexible, setFlexible] = useState<Pick<PartySettings, 'windowStart' | 'windowEnd' | 'tripNights'> | null>(null);
   const [adminName, setAdminName] = useState('');
   const [newMin, setNewMin] = useState('');
   const [newMax, setNewMax] = useState('');
@@ -62,18 +67,23 @@ export default function PartyForm() {
   /** Sets the start or end date. With exact dates the number of nights follows from them. */
   function setWindow(patch: Partial<Pick<PartySettings, 'windowStart' | 'windowEnd'>>, asExact = exact) {
     const next = { windowStart: s.windowStart, windowEnd: s.windowEnd, ...patch };
-    if (asExact && isIsoDate(next.windowStart) && isIsoDate(next.windowEnd)) {
+    if (asExact && isTripDate(next.windowStart) && isTripDate(next.windowEnd)) {
       // A start moved past the end carries the end with it.
       if (patch.windowStart && next.windowEnd <= next.windowStart) next.windowEnd = addDays(next.windowStart, s.tripNights);
-      set({ ...next, tripNights: daysBetween(next.windowStart, next.windowEnd) });
+      // An end before the start is not a length: keep the last real one until the dates make sense again.
+      const nights = daysBetween(next.windowStart, next.windowEnd);
+      set({ ...next, tripNights: nights > 0 ? nights : s.tripNights });
     } else set(next);
   }
 
   function pickExact(on: boolean) {
     if (on === exact) return;
     setExact(on);
-    // Coming from a window, start from one trip of the length picked so far.
-    if (on && isIsoDate(s.windowStart)) setWindow({ windowEnd: addDays(s.windowStart, s.tripNights) }, true);
+    if (on) {
+      setFlexible({ windowStart: s.windowStart, windowEnd: s.windowEnd, tripNights: s.tripNights });
+      // Coming from a window, start from one trip of the length picked so far.
+      if (isTripDate(s.windowStart)) setWindow({ windowEnd: addDays(s.windowStart, s.tripNights) }, true);
+    } else if (flexible) set(flexible);
   }
 
   function addRange() {
@@ -98,7 +108,7 @@ export default function PartyForm() {
     setBusy(true);
     try {
       if (!editing && !adminName.trim()) throw new PartyError('Add your name so members know who the admin is');
-      if (exact && s.windowEnd <= s.windowStart) throw new PartyError('The trip has to end after it starts');
+      if (exact && !exactOk) throw new PartyError('The trip has to end after it starts');
       const clean = validateSettings(s);
       if (editing && id) {
         await act(id, { type: 'updateSettings', settings: clean });
@@ -117,6 +127,7 @@ export default function PartyForm() {
     }
   }
 
+  const exactOk = isTripDate(s.windowStart) && isTripDate(s.windowEnd) && s.windowEnd > s.windowStart;
   const ap = AIRPORTS.find((a) => a.code === s.departureAirport) ?? AIRPORTS[0];
   const supplierRow = (x: (typeof available)[number]) => (
     <label key={x.id} className="check-row">
@@ -168,7 +179,7 @@ export default function PartyForm() {
             </label>
           </div>
           <p className="small muted">{exact
-            ? s.tripNights > 0 ? `${s.tripNights} ${s.tripNights === 1 ? 'night' : 'nights'}. Deals are searched for these dates only.` : 'The trip has to end after it starts.'
+            ? exactOk ? `${s.tripNights} ${s.tripNights === 1 ? 'night' : 'nights'}. Deals are searched for these dates only.` : 'The trip has to end after it starts.'
             : 'Members mark the days they can go inside these dates.'}</p>
         </div>
 

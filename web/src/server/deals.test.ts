@@ -199,7 +199,7 @@ describe('room for the group', () => {
     const v = await run();
     const flats = v.deals.filter((d) => d.offer.source === 'flats');
     expect(flats.map((d) => [d.offer.title, d.offer.room])).toEqual([['Big flat', { checked: true, text: 'one apartment that sleeps 6.' }]]);
-    expect(v.hidden).toEqual([{ id: 'flats~tiny~20270213', title: 'Tiny flat', resort: 'Val Thorens', site: 'Flats', start: '2027-02-13', end: '2027-02-20', why: 'Apartment sleeps 4' }]);
+    expect(v.hidden).toEqual([{ id: 'flats~tiny~7n~20270213', title: 'Tiny flat', resort: 'Val Thorens', site: 'Flats', start: '2027-02-13', end: '2027-02-20', why: 'Apartment sleeps 4' }]);
     // One start date at a time carries its own hidden stays.
     expect((await dealsView(party, deps, '2027-02-13')).hidden).toHaveLength(1);
   });
@@ -356,6 +356,33 @@ describe('a browser source', () => {
     expect(handed).toBe(3);
     expect(await collectNext('pages', deps)).toMatchObject({ job: null, reason: 'daily limit reached' });
     expect(await collectResult('pages', { key: 'pages|air:XXX|2027-02-13|7|2|TLV', rows: rowsFor(1) }, deps)).toMatchObject({ stored: false });
+  });
+});
+
+describe('dates picked on the Deals page', () => {
+  it('reach the collector after the Party’s own searches, and are forgotten after 3 days', async () => {
+    const s = setup({ windowEnd: '2027-02-28' });
+    s.deps.sources = [...fakeSources(), fake('away', ['val-thorens'], ['lodging'], 400, 'EUR', { offsite: true })];
+    const pick = s.party.between({ start: '2027-02-15', end: '2027-02-25' });
+    // The pick is looked at first, the Party's own dates an hour later.
+    await dealsView(pick, s.deps);
+    s.now.t += 3600_000;
+    await dealsView(s.party, s.deps);
+    const nights: number[] = [];
+    for (;;) {
+      const n = await collectNext('away', s.deps);
+      if (!n.job) break;
+      nights.push(n.job.q.nights);
+      expect(await collectResult('away', { key: n.job.key, offers: [] }, s.deps)).toMatchObject({ stored: true });
+    }
+    expect(nights.length).toBeGreaterThan(1);
+    expect(nights.indexOf(10)).toBe(nights.length - 1);
+
+    await dealsView(s.party.between({ start: '2027-02-16', end: '2027-02-25' }), s.deps);
+    s.now.t += 73 * 3600_000;
+    const left = await collectNext('away', s.deps);
+    expect(left.job?.q.nights).not.toBe(9);
+    expect([...(s.deps.cache as MemoryCache).rows.keys()].filter((k) => k.startsWith('later:'))).toEqual([]);
   });
 });
 
