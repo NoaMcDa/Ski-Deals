@@ -16,7 +16,7 @@ function defaults(): PartySettings {
     title: '',
     description: '',
     windowStart: '2027-02-01',
-    windowEnd: '2027-02-28',
+    windowEnd: '2027-03-31',
     tripNights: 7,
     departureAirport: 'TLV',
     priceRanges: [priceRange(4000, 6000), priceRange(6000, 8000), priceRange(8000, 10000), priceRange(10000, 12000)],
@@ -161,7 +161,7 @@ export default function PartyForm() {
 
         <label className="field">Short description
           <textarea className="input" rows={3} value={s.description} onChange={(e) => set({ description: e.target.value })}
-            placeholder="A ski week in February: shared apartment, mixed levels, flying together from Tel Aviv." />
+            placeholder="A ski week in February or March: shared apartment, mixed levels, flying together from Tel Aviv." />
         </label>
 
         <div className="stack">

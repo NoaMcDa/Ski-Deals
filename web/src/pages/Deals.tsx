@@ -296,6 +296,34 @@ function MoreFilters({ id, party, who, onApply }: { id: string; party: Party; wh
   );
 }
 
+/** A ski resort in the list, with how many deals it has and the lowest price among them. */
+interface ResortCount { id: string; name: string; n: number; low: number }
+
+/** Ski resorts to show, any number of them. "All resorts" is ticked while no single resort is. */
+function ResortFilter({ resorts, on, onChange }: { resorts: ResortCount[]; on: string[]; onChange: (ids: string[]) => void }) {
+  return (
+    <details className="sites more-filters">
+      <summary>
+        <span>Ski resort</span>
+        <span className="applied">{on.length ? resorts.filter((r) => on.includes(r.id)).map((r) => r.name).join(', ') : `All resorts (${resorts.length})`}</span>
+      </summary>
+      <div className="resort-list" role="group" aria-label="Ski resort">
+        <label className="check-row">
+          <input type="checkbox" checked={on.length === 0} onChange={() => onChange([])} />
+          <span className="name">All resorts</span>
+        </label>
+        {resorts.map((r) => (
+          <label key={r.id} className="check-row">
+            <input type="checkbox" checked={on.includes(r.id)} onChange={() => onChange(on.includes(r.id) ? on.filter((x) => x !== r.id) : [...on, r.id])} />
+            <span className="name">{r.name}</span>
+            <span className="muted">{r.n} {r.n === 1 ? 'deal' : 'deals'} from {ils(r.low)}</span>
+          </label>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /** Stays shown at first, and added by each "Show more". */
 const PAGE = 24;
 
@@ -462,7 +490,8 @@ export default function Deals() {
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<DealSort>('recommended');
   const [limit, setLimit] = useState(PAGE);
-  const [resort, setResort] = useState('all');
+  // The ticked ski resorts; none ticked means every resort.
+  const [picked, setPicked] = useState<string[]>([]);
   const layout = useMemo<Layout>(() => {
     const on = new Set((new URLSearchParams(window.location.search).get('layout') ?? '').split(','));
     return { compact: on.has('compact'), buildings: on.has('buildings') };
@@ -478,7 +507,7 @@ export default function Deals() {
   const waiting = view?.sources.filter((x) => x.deferred > 0 || x.pausedUntil) ?? [];
   // One card per stay; its dates are choices inside the card.
   const resorts = useMemo(() => {
-    const by = new Map<string, { id: string; name: string; n: number; low: number }>();
+    const by = new Map<string, ResortCount>();
     for (const d of all) {
       const r = by.get(d.resort.id) ?? { id: d.resort.id, name: d.resort.name, n: 0, low: Infinity };
       r.n++;
@@ -498,11 +527,11 @@ export default function Deals() {
     return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [all, view]);
   // A resort or site picked earlier may have no deals any more (other dates, another group): then it filters nothing.
-  const resortOn = resorts.some((r) => r.id === resort) ? resort : 'all';
+  const resortsOn = useMemo(() => resorts.filter((r) => picked.includes(r.id)).map((r) => r.id), [resorts, picked]);
   const siteOn = sites.some((x) => x.id === site) ? site : 'all';
   const { shown, stays, cards } = useMemo(() => {
     const shown = sortDeals(all.filter((d) =>
-      (resortOn === 'all' || d.resort.id === resortOn) &&
+      (resortsOn.length === 0 || resortsOn.includes(d.resort.id)) &&
       (start === 'all' || d.start === start) &&
       (siteOn === 'all' || d.offer.source === siteOn) &&
       (filter === 'all' || (filter === 'ski-in' ? isSkiIn(d) : d.kind === filter))), sort);
@@ -514,7 +543,7 @@ export default function Deals() {
       by.set(k, [...(by.get(k) ?? []), x]);
     }
     return { shown, stays, cards: [...by.entries()] };
-  }, [all, start, siteOn, filter, sort, resortOn, layout]);
+  }, [all, start, siteOn, filter, sort, resortsOn, layout]);
   const span2 = sharedSpan(shared);
   const filled = [...wholeParty.members.values()].filter(isComplete).length;
   const hidden = view?.hidden ?? [];
@@ -568,20 +597,13 @@ export default function Deals() {
               </select>
             </label>
           )}
-          {resorts.length > 1 && (
-            <label className="sort">Ski resort
-              <select value={resortOn} onChange={(e) => { setResort(e.target.value); setLimit(PAGE); }}>
-                <option value="all">All resorts ({resorts.length})</option>
-                {resorts.map((r) => <option key={r.id} value={r.id}>{r.name}: {r.n} deals from {ils(r.low)}</option>)}
-              </select>
-            </label>
-          )}
           <label className="sort">Sort by
             <select value={sort} onChange={(e) => setSort(e.target.value as DealSort)}>
               {SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
           </label>
         </div>
+        {resorts.length > 1 && <ResortFilter resorts={resorts} on={resortsOn} onChange={(ids) => { setPicked(ids); setLimit(PAGE); }} />}
         <TripPicker id={id} party={going} trip={trip} onApply={() => { setStart('all'); setLimit(PAGE); }} />
         {isAdmin && <MoreFilters id={id} party={trip ? wholeParty.between(trip) : wholeParty} who={who} onApply={() => { setStart('all'); setLimit(PAGE); }} />}
         {dealsError && <div className="error" role="alert">{dealsError} <button className="btn ghost" onClick={() => void reload()}>Try again</button></div>}
