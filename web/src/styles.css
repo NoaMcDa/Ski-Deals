@@ -349,10 +349,10 @@ button.heat:active { transform: scale(.92); }
 .hidden-stays p { margin: 0; padding: 0 14px 10px; }
 .more-filters { font-size: 14px; }
 .more-filters summary .applied { margin-left: auto; font-size: 13px; color: var(--ok); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.resort-list { border-top: 1px solid var(--line-soft); max-height: 340px; overflow-y: auto; border-radius: 0 0 14px 14px; }
-.resort-list .name { flex: 1; font-size: 15px; font-weight: 600; }
-.resort-list .check-row { align-items: center; }
-.resort-list .check-row input { margin: 0; }
+.check-list { border-top: 1px solid var(--line-soft); max-height: 340px; overflow-y: auto; border-radius: 0 0 14px 14px; }
+.check-list .name { flex: 1; font-size: 15px; font-weight: 600; }
+.check-list .check-row { align-items: center; }
+.check-list .check-row input { margin: 0; }
 .more-filters .body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; border-top: 1px solid var(--line-soft); }
 .more-filters h3 { font-size: 14px; margin: 0; }
 .more-filters .help { margin: 0; }
