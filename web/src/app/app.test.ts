@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { candidateStarts, optionOf } from './deals';
 import { deserialize, sampleParty, serialize } from './serialize';
+import { defaults } from '../pages/PartyForm';
 
 describe('the vote option of a deal', () => {
   it('is found by the deal’s id, or by the id without nights it had before', () => {
@@ -34,5 +35,11 @@ describe('sample Party', () => {
     expect(party.votingOpen).toBe(false);
     expect(party.options.size).toBe(0);
     expect(candidateStarts(party)).toEqual(['2027-02-13']);
+  });
+});
+
+describe('new Party form', () => {
+  it('offers dates from 1 February to 30 April 2027', () => {
+    expect(defaults()).toMatchObject({ windowStart: '2027-02-01', windowEnd: '2027-04-30' });
   });
 });

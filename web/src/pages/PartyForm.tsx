@@ -10,13 +10,14 @@ const NIGHTS = [4, 5, 6, 7, 8, 10];
 /** A real date in a sensible year. While a year is being typed, the browser reports dates such as 0202-02-01. */
 const isTripDate = (d: string) => isIsoDate(d) && d >= '2020' && d < '2100';
 
-function defaults(): PartySettings {
+/** What a new Party starts with. */
+export function defaults(): PartySettings {
   const all = suppliersFor('TLV').map((s) => s.id);
   return {
     title: '',
     description: '',
     windowStart: '2027-02-01',
-    windowEnd: '2027-03-31',
+    windowEnd: '2027-04-30',
     tripNights: 7,
     departureAirport: 'TLV',
     priceRanges: [priceRange(4000, 6000), priceRange(6000, 8000), priceRange(8000, 10000), priceRange(10000, 12000)],
@@ -161,7 +162,7 @@ export default function PartyForm() {
 
         <label className="field">Short description
           <textarea className="input" rows={3} value={s.description} onChange={(e) => set({ description: e.target.value })}
-            placeholder="A ski week in February or March: shared apartment, mixed levels, flying together from Tel Aviv." />
+            placeholder="A ski week between February and April: shared apartment, mixed levels, flying together from Tel Aviv." />
         </label>
 
         <div className="stack">
