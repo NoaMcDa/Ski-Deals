@@ -48,6 +48,20 @@ describe('live deals', () => {
     expect(await stays({ windowStart: '2027-02-13', windowEnd: '2027-02-21' })).toEqual(['2027-02-13', '2027-02-14']);
   });
 
+  it('leaves out weeks after a resort closes its lifts', async () => {
+    // Les Menuires plans to close on 18 April 2027, Val Thorens on 2 May.
+    const searched = async (windowStart: string, windowEnd: string) => {
+      const { deps, run } = setup({ windowStart, windowEnd });
+      const stay = fake('residence', ['les-menuires', 'val-thorens'], ['lodging'], 400, 'EUR');
+      deps.sources = [stay];
+      const v = await run();
+      return { asked: stay.calls.map((q) => q.resortId).sort(), deals: v.deals.map((d) => d.resort.id).sort() };
+    };
+    const both = ['les-menuires', 'val-thorens'];
+    expect(await searched('2027-04-10', '2027-04-17')).toEqual({ asked: both, deals: both });
+    expect(await searched('2027-04-17', '2027-04-24')).toEqual({ asked: ['val-thorens'], deals: ['val-thorens'] });
+  });
+
   it('builds full per-person prices in shekels from several sites', async () => {
     const { run } = setup();
     const v = await run();

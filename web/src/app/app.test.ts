@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { candidateStarts, optionOf } from './deals';
+import { liftsRun } from './resorts';
 import { deserialize, sampleParty, serialize } from './serialize';
+import { newPartySettings } from '../pages/PartyForm';
 
 describe('the vote option of a deal', () => {
   it('is found by the deal’s id, or by the id without nights it had before', () => {
@@ -34,5 +36,24 @@ describe('sample Party', () => {
     expect(party.votingOpen).toBe(false);
     expect(party.options.size).toBe(0);
     expect(candidateStarts(party)).toEqual(['2027-02-13']);
+  });
+});
+
+describe('resort season', () => {
+  it('counts the day before the trip ends as its last ski day', () => {
+    // Val Gardena plans to close on Sunday 4 April 2027.
+    expect(liftsRun('val-gardena', '2027-03-29', 7)).toBe(true);
+    expect(liftsRun('val-gardena', '2027-03-30', 7)).toBe(false);
+  });
+
+  it('does not limit resorts without a closing date, or later seasons', () => {
+    expect(liftsRun('zermatt', '2027-04-23', 7)).toBe(true);
+    expect(liftsRun('val-gardena', '2028-02-05', 7)).toBe(true);
+  });
+});
+
+describe('new Party form', () => {
+  it('offers dates from 1 February to 30 April 2027', () => {
+    expect(newPartySettings()).toMatchObject({ windowStart: '2027-02-01', windowEnd: '2027-04-30' });
   });
 });

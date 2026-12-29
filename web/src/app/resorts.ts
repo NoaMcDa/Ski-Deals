@@ -1,3 +1,5 @@
+import { addDays, type IsoDate } from '../lib';
+
 /**
  * Sample resort facts for the voting screen and the deal finder. Rounded, approximate
  * figures for a demo, not checked against the resorts' own sites. The snow outlook is a
@@ -44,6 +46,33 @@ export function resortById(id: string): Resort {
   const x = RESORTS_BY_ID[id];
   if (!x) throw new Error(`Unknown resort ${id}`);
   return x;
+}
+
+/**
+ * The planned last day of skiing in the 2026/27 season, as published by 29 December 2026 (resort sites,
+ * Austria's tourist board, Peak Retreats, Andorran press). Resorts can move it with the snow. Not listed:
+ * Zermatt, open all year, and Sölden, which only says "end of April".
+ */
+const LAST_SKI_DAY: Record<string, IsoDate> = {
+  'val-thorens': '2027-05-02',
+  'les-menuires': '2027-04-18',
+  'la-plagne': '2027-04-24',
+  tignes: '2027-05-02',
+  livigno: '2027-05-02',
+  cervinia: '2027-05-02',
+  'val-gardena': '2027-04-04',
+  ischgl: '2027-05-02',
+  'st-anton': '2027-04-18',
+  grandvalira: '2027-04-04',
+};
+/** From here on it is another season, whose dates are not known yet. */
+const NEXT_SEASON: IsoDate = '2027-11-01';
+
+/** Whether the resort's lifts are planned to run on every ski day of the trip, the last being the day before it ends. */
+export function liftsRun(resortId: string, start: IsoDate, nights: number): boolean {
+  const closes = LAST_SKI_DAY[resortId];
+  const last = addDays(start, nights - 1);
+  return !closes || last <= closes || last >= NEXT_SEASON;
 }
 
 export const RESORTS_BY_NAME: Record<string, Resort> = Object.fromEntries(RESORTS.map((x) => [x.name, x]));

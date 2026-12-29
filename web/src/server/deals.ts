@@ -8,7 +8,7 @@
  */
 import { isComplete, type IsoDate, type Party } from '../lib';
 import { candidateStarts, type Deal, type DealsView } from '../app/deals';
-import { RESORTS } from '../app/resorts';
+import { liftsRun, RESORTS } from '../app/resorts';
 import { assembleDeals, hiddenStays, type Batch, type SourceMeta } from './assemble';
 import { FALLBACK_RATES, fetchRates, type RatesInfo } from './sources/fx';
 import { photo, RESORT_AIRPORT, type SearchQuery, type Source, type SourceContext, type SourceLimits, type SourceOffer } from './sources/types';
@@ -79,6 +79,8 @@ function jobsFor(party: Party, sources: readonly Source[]): { jobs: Job[]; start
       const transferOnly = source.supplies.length === 1 && source.supplies[0] === 'transfer';
       for (const r of resorts) {
         if (!source.resorts.includes(r.id)) continue;
+        // A site can still sell stays after the lifts close, and they would look like cheap ski deals.
+        if (!liftsRun(r.id, start, s.tripNights)) continue;
         // One flight search per airport serves every resort that airport feeds.
         const place = flightsOnly ? `air:${RESORT_AIRPORT[r.id]}` : r.id;
         // A stay has to hold the whole group, and a transfer is a vehicle the group shares (up to 8).
