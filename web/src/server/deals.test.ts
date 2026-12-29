@@ -516,6 +516,36 @@ describe('the saved summary of a search', () => {
     expect(read.keys).toBeLessThan(done.jobs.total / 2);
   });
 
+  it('answers a round of searches without reading the summary twice, and names the dates that changed', async () => {
+    const { party, deps } = setup({ windowEnd: '2027-02-28' });
+    await refreshDeals(party, deps, false);
+    const read = counted(deps);
+    const v = await refreshDeals(party, deps, false);
+    // The summary with the rates, the few searches it is about to run, and the rates again.
+    expect(read.keys).toBeLessThan(10);
+    const same = await dealsView(party, deps, false, true);
+    expect({ ...v, changed: undefined }).toEqual({ ...same, changed: undefined });
+
+    // Asking only for the dates each round names ends with the same deals as asking for all of them.
+    const byStart = new Map<string, unknown>();
+    for (const s of v.starts) byStart.set(s, (await dealsView(party, deps, s)).deals);
+    let asked = 0;
+    for (let i = 0, r = v; i < 60 && r.jobs.pending > 0; i++) {
+      r = await refreshDeals(party, deps, false);
+      expect(r.changed!.length).toBeGreaterThan(0);
+      for (const s of r.changed!) { byStart.set(s, (await dealsView(party, deps, s)).deals); asked++; }
+      expect(r.changed!.length).toBeLessThan(r.starts.length);
+    }
+    expect(asked).toBeGreaterThan(0);
+    for (const s of v.starts) expect(byStart.get(s)).toEqual((await dealsView(party, deps, s)).deals);
+  });
+
+  it('names every date as changed when the exchange rates are read, since they set every price', async () => {
+    const { party, deps } = setup({ windowEnd: '2027-02-28' });
+    const v = await refreshDeals(party, deps, false);
+    expect([...v.changed!].sort()).toEqual([...v.starts].sort());
+  });
+
   it('does not search again for what another Party already found', async () => {
     const { party, deps, run, sources } = setup();
     await dealsView(party, deps, false, true);

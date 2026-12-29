@@ -55,12 +55,49 @@ export async function getText(ctx: SourceContext, source: string, url: string, r
 }
 
 export async function getJson<T = unknown>(ctx: SourceContext, source: string, url: string, req: Req = {}): Promise<T> {
-  const text = await getText(ctx, source, url, { ...req, headers: { accept: 'application/json, text/plain, */*', ...(req.headers ?? {}) } });
+  return parseJson<T>(source, url, await getJsonText(ctx, source, url, req));
+}
+
+/** The text of a JSON answer, for a source that needs only a part of it. */
+export async function getJsonText(ctx: SourceContext, source: string, url: string, req: Req = {}): Promise<string> {
+  return getText(ctx, source, url, { ...req, headers: { accept: 'application/json, text/plain, */*', ...(req.headers ?? {}) } });
+}
+
+export function parseJson<T = unknown>(source: string, url: string, text: string): T {
   try {
     return JSON.parse(text) as T;
   } catch {
     throw new SourceError(source, `${new URL(url).host} did not answer JSON`);
   }
+}
+
+/**
+ * One array out of a large JSON text, without parsing the rest: reading a megabyte of JSON takes longer
+ * than Cloudflare's free plan lets a whole request compute. Null when the key is not there exactly once
+ * with an array after it; the caller then parses the whole text.
+ */
+export function arrayIn(text: string, key: string): unknown[] | null {
+  const name = `"${key}"`;
+  const at = text.indexOf(name);
+  if (at < 0 || text.lastIndexOf(name) !== at) return null;
+  const open = /^\s*:\s*\[/.exec(text.slice(at + name.length, at + name.length + 40));
+  if (!open) return null;
+  const from = at + name.length + open[0].length - 1;
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34) { // a string: skip to its closing quote
+      for (i++; i < text.length && text.charCodeAt(i) !== 34; i++) if (text.charCodeAt(i) === 92) i++;
+    } else if (c === 91) depth++;
+    else if (c === 93 && --depth === 0) {
+      try {
+        return JSON.parse(text.slice(from, i + 1)) as unknown[];
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
 }
 
 /** Keeps cookies across requests and follows redirects by hand, for sites that hold the search in a session. */

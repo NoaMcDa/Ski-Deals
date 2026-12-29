@@ -108,6 +108,8 @@ export interface DealsView {
   group: number;
   /** When the newest price was fetched. */
   fetchedAt: string | null;
+  /** After a round of searches: the start dates whose deals may have changed in it. */
+  changed?: IsoDate[];
 }
 
 export const bookingsText = (d: Deal) => (d.bookings === 1 ? '1 booking' : `${d.bookings} separate bookings`);
