@@ -11,7 +11,7 @@ const NIGHTS = [4, 5, 6, 7, 8, 10];
 const isTripDate = (d: string) => isIsoDate(d) && d >= '2020' && d < '2100';
 
 /** What a new Party starts with. */
-export function defaults(): PartySettings {
+export function newPartySettings(): PartySettings {
   const all = suppliersFor('TLV').map((s) => s.id);
   return {
     title: '',
@@ -35,7 +35,7 @@ export default function PartyForm() {
   const view = id ? state.views[id] : undefined;
   const editing = view ? partyOf(view) : null;
   const [s, setS] = useState<PartySettings>(() =>
-    editing ? { ...structuredClone(editing.settings), skiInSkiOut: editing.settings.skiInSkiOut ?? true } : defaults());
+    editing ? { ...structuredClone(editing.settings), skiInSkiOut: editing.settings.skiInSkiOut ?? true } : newPartySettings());
   // Exact dates are a window the trip fills completely, so the Party keeps one shape for both.
   const [exact, setExact] = useState(() => !!editing && hasExactDates(editing.settings));
   // The window and length from before "Exact dates" was picked, to put back if the admin changes their mind.

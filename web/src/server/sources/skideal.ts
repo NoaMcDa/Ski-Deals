@@ -44,8 +44,12 @@ const SITES: Record<string, number[]> = {
 
 interface Odyssey { date?: string; endDate?: string; name?: string; internalId?: number | string }
 
-/** Midnight in Israel (UTC+2 in the ski season) as the site serialises it, e.g. 2027-02-12T22:00:00.000Z. */
-const israelMidnight = (d: string) => `${addDays(d, -1)}T22:00:00.000Z`;
+const israelHour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' });
+/** Midnight in Israel as the site serialises it: 2027-02-12T22:00:00.000Z in winter (UTC+2), 21:00 from late March (UTC+3). */
+const israelMidnight = (d: string) => {
+  const winter = `${addDays(d, -1)}T22:00:00.000Z`;
+  return israelHour.format(new Date(winter)) === '00' ? winter : `${addDays(d, -1)}T21:00:00.000Z`;
+};
 /** "20/02/2027" to "2027-02-20". */
 const fromDmy = (s = '') => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s); return m ? `${m[3]}-${m[2]}-${m[1]}` : ''; };
 

@@ -31,6 +31,13 @@ describe('skideal', () => {
     expect(JSON.parse(form.get('date')!)).toEqual({ start: '2027-02-04T22:00:00.000Z', end: '2027-02-08T22:00:00.000Z' });
   });
 
+  it('asks for midnight in Israel after the clocks change too', async () => {
+    const ctx = replay([rec]);
+    await source.search({ ...q, start: '2027-04-10' }, ctx);
+    const form = new URLSearchParams(ctx.calls[0]!.body);
+    expect(JSON.parse(form.get('date')!)).toEqual({ start: '2027-04-07T21:00:00.000Z', end: '2027-04-11T21:00:00.000Z' });
+  });
+
   it('returns [] when no departure is within a day, or for a resort it does not sell', async () => {
     expect(await source.search({ ...q, start: '2027-02-13' }, replay([rec]))).toEqual([]);
     expect(await source.search({ ...q, nights: 4 }, replay([rec]))).toEqual([]);

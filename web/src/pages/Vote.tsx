@@ -120,7 +120,7 @@ export default function VotePage() {
       })}
 
       <p className="small muted" style={{ lineHeight: 1.45 }}>
-        Snow outlook comes from past seasons for the same weeks (sample figures for now). Resort pictures are drawings, not photos.
+        Snow outlook is for February, from past seasons (sample figures for now). Resort pictures are drawings, not photos.
       </p>
 
       <div className="dock">
