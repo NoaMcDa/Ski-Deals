@@ -9,10 +9,11 @@
  * reported as having no room.
  * Stays are Sunday to Saturday (6 nights), so we search one day either side of the query start.
  *
- * Requests: 1 list call plus one detail call (about 1.2 MB each) for at most 4 products.
+ * Requests: 1 list call plus one detail call (about 1.2 MB each) for at most 4 products, fewer when
+ * another start date asked about the same products in the last few minutes.
  */
 import { SourceError, type Source, type SourceOffer, type SearchQuery } from './types';
-import { getJson } from './http';
+import { arrayIn, getJson, getJsonText, parseJson } from './http';
 
 const ID = 'ucpa';
 const ORIGIN = 'https://www.ucpa.com';
@@ -40,6 +41,17 @@ interface DatedOffer {
   available_stock?: number;
   pN?: number;
 }
+
+/**
+ * The dated prices of products read a moment ago, by address. One product's answer holds every date, so the
+ * searches of a Party's other start dates need no second copy of it. Kept only while this server instance lives.
+ */
+const recent = new Map<string, { at: number; dated: unknown }>();
+const RECENT_MS = 10 * 60_000;
+const MAX_RECENT = 60;
+
+/** Empties the memory of products read a moment ago, so each test starts from nothing. */
+export const forgetRecent = () => recent.clear();
 
 const ddmmyyyy = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
@@ -104,8 +116,20 @@ const source: Source = {
     const offers = new Map<string, SourceOffer>();
     for (const item of items) {
       const detail = new URLSearchParams({ agency: '', baseUrl: ORIGIN, showParticipants: 'false', locale: 'fr', workspace: 'speedboat' });
-      const body = await getJson(ctx, ID, `${ORIGIN}/api/product/${encodeURIComponent(item.uuid!)}?${detail}`);
-      for (const o of parseDetail(body, item, q)) offers.set(o.ref, o);
+      const url = `${ORIGIN}/api/product/${encodeURIComponent(item.uuid!)}?${detail}`;
+      const known = recent.get(url);
+      let dated = known && Date.now() - known.at < RECENT_MS ? known.dated : undefined;
+      if (!dated) {
+        const text = await getJsonText(ctx, ID, url);
+        // Only the dated prices are read out of the 1.2 MB answer.
+        dated = arrayIn(text, 'offersWithoutTransportInfo')
+          ?? parseJson<{ offersWithoutTransportInfo?: unknown } | null>(ID, url, text)?.offersWithoutTransportInfo;
+      }
+      for (const o of parseDetail({ offersWithoutTransportInfo: dated }, item, q)) offers.set(o.ref, o);
+      if (dated !== known?.dated) {
+        if (recent.size >= MAX_RECENT) recent.clear();
+        recent.set(url, { at: Date.now(), dated });
+      }
     }
     return [...offers.values()].sort((a, b) => a.pricePerPerson - b.pricePerPerson).slice(0, 12);
   },

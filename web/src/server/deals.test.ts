@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Party, priceRange } from '../lib';
 import { collectNext, collectPlan, collectResult, dealsView, findDeal, MemoryCache, refreshDeals, type DealDeps } from './deals';
 import { fake, fakeSources } from './fakes';
@@ -60,6 +60,19 @@ describe('live deals', () => {
     const both = ['les-menuires', 'val-thorens'];
     expect(await searched('2027-04-10', '2027-04-17')).toEqual({ asked: both, deals: both });
     expect(await searched('2027-04-17', '2027-04-24')).toEqual({ asked: ['val-thorens'], deals: ['val-thorens'] });
+  });
+
+  it('does not repeat its date sums for every site, so a long window stays inside the time Cloudflare allows', async () => {
+    const { party, deps } = setup({ windowStart: '2027-02-01', windowEnd: '2027-04-30' });
+    const sites = Array.from({ length: 14 }, (_, i) => fake(`site-${i}`, ['les-menuires', 'val-thorens', 'la-plagne', 'livigno'], ['lodging'], 400, 'EUR'));
+    deps.sources = sites;
+    await dealsView(party, deps, false);
+    const sums = vi.spyOn(Date.prototype, 'toISOString');
+    const v = await dealsView(party, deps, false);
+    const count = sums.mock.calls.length;
+    sums.mockRestore();
+    expect(v.jobs.total).toBeGreaterThan(700);
+    expect(count).toBeLessThan(50);
   });
 
   it('builds full per-person prices in shekels from several sites', async () => {
@@ -501,6 +514,36 @@ describe('the saved summary of a search', () => {
     read.keys = 0;
     await dealsView(party, deps, v.starts[0]!);
     expect(read.keys).toBeLessThan(done.jobs.total / 2);
+  });
+
+  it('answers a round of searches without reading the summary twice, and names the dates that changed', async () => {
+    const { party, deps } = setup({ windowEnd: '2027-02-28' });
+    await refreshDeals(party, deps, false);
+    const read = counted(deps);
+    const v = await refreshDeals(party, deps, false);
+    // The summary with the rates, the few searches it is about to run, and the rates again.
+    expect(read.keys).toBeLessThan(10);
+    const same = await dealsView(party, deps, false, true);
+    expect({ ...v, changed: undefined }).toEqual({ ...same, changed: undefined });
+
+    // Asking only for the dates each round names ends with the same deals as asking for all of them.
+    const byStart = new Map<string, unknown>();
+    for (const s of v.starts) byStart.set(s, (await dealsView(party, deps, s)).deals);
+    let asked = 0;
+    for (let i = 0, r = v; i < 60 && r.jobs.pending > 0; i++) {
+      r = await refreshDeals(party, deps, false);
+      expect(r.changed!.length).toBeGreaterThan(0);
+      for (const s of r.changed!) { byStart.set(s, (await dealsView(party, deps, s)).deals); asked++; }
+      expect(r.changed!.length).toBeLessThan(r.starts.length);
+    }
+    expect(asked).toBeGreaterThan(0);
+    for (const s of v.starts) expect(byStart.get(s)).toEqual((await dealsView(party, deps, s)).deals);
+  });
+
+  it('names every date as changed when the exchange rates are read, since they set every price', async () => {
+    const { party, deps } = setup({ windowEnd: '2027-02-28' });
+    const v = await refreshDeals(party, deps, false);
+    expect([...v.changed!].sort()).toEqual([...v.starts].sort());
   });
 
   it('does not search again for what another Party already found', async () => {

@@ -321,9 +321,11 @@ export async function loadDeals(id: string, search = true): Promise<void> {
       view = { ...progress, deals: orderDeals([...byStart.values()].flat(), progress.skiFirst), hidden: [...hidden.values()] };
       setDeals(id, view);
     };
-    const fetchDeals = async () => {
+    /** Without `only`, the deals of every start date. */
+    const fetchDeals = async (only?: ReadonlySet<string>) => {
       for (const start of view.starts) {
         if (!current()) return;
+        if (only && !only.has(start)) continue;
         const part = await patient(() => api<DealsView>(`${path}?start=${start}${scope}`, { key }));
         byStart.set(start, part.deals);
         hiddenByStart.set(start, part.hidden ?? []);
@@ -338,15 +340,20 @@ export async function loadDeals(id: string, search = true): Promise<void> {
     searching.add(loop);
     try {
       let stale = false;
+      // Building the deals of a date is the heaviest thing the server does, so between rounds only the dates with new answers are asked for.
+      let changed = new Set<string>();
       for (let round = 0; round < MAX_ROUNDS && view.jobs.pending > 0 && current(); round++) {
-        show(await patient(() => api<DealsView>(`${path}/refresh?deals=0${scope}`, { method: 'POST', key })));
+        const progress = await patient(() => api<DealsView>(`${path}/refresh?deals=0${scope}`, { method: 'POST', key }));
+        show(progress);
+        for (const start of progress.changed ?? progress.starts) changed.add(start);
         stale = true;
         // While the list is still empty, fetch as soon as any site has offers: the first deals should not wait six rounds.
         if (round % DEALS_EVERY === DEALS_EVERY - 1 || (view.deals.length === 0 && view.sources.some((x) => x.offers > 0))) {
-          await fetchDeals();
-          stale = false;
+          await fetchDeals(changed);
+          changed = new Set();
         }
       }
+      // Once at the end, every date: the collector or another Party may have added answers meanwhile.
       if (stale) await fetchDeals();
     } finally {
       searching.delete(loop);

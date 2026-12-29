@@ -64,23 +64,29 @@ const FX_KEY = 'fx';
 const BATCH = 8; // searches per request
 const JOB_TIMEOUT_MS = 45_000;
 
-function jobsFor(party: Party, sources: readonly Source[]): { jobs: Job[]; starts: IsoDate[] } {
+interface Plan {
+  jobs: Job[];
+  starts: IsoDate[];
+}
+
+function jobsFor(party: Party, sources: readonly Source[]): Plan {
   const s = party.settings;
   const starts = candidateStarts(party);
   const resorts = RESORTS.filter((r) => !s.destinationCountries.length || s.destinationCountries.includes(r.country));
   const group = groupOf(party);
   const jobs = new Map<string, Job>();
   for (const start of starts) {
+    // A site can still sell stays after the lifts close, and they would look like cheap ski deals. Worked out
+    // once per date, not once per site: date sums are slow, and Cloudflare stops a request that computes too long.
+    const open = resorts.filter((r) => liftsRun(r.id, start, s.tripNights));
     for (const source of sources) {
       if (source.supplierId ? !s.packageSuppliers.includes(source.supplierId) : false) continue;
       const lodgingOnly = !source.supplierId && source.supplies.includes('lodging');
       if (lodgingOnly && !s.includeSelfAssembled) continue;
       const flightsOnly = source.supplies.length === 1 && source.supplies[0] === 'flight';
       const transferOnly = source.supplies.length === 1 && source.supplies[0] === 'transfer';
-      for (const r of resorts) {
+      for (const r of open) {
         if (!source.resorts.includes(r.id)) continue;
-        // A site can still sell stays after the lifts close, and they would look like cheap ski deals.
-        if (!liftsRun(r.id, start, s.tripNights)) continue;
         // One flight search per airport serves every resort that airport feeds.
         const place = flightsOnly ? `air:${RESORT_AIRPORT[r.id]}` : r.id;
         // A stay has to hold the whole group, and a transfer is a vehicle the group shares (up to 8).
@@ -224,6 +230,8 @@ interface Loaded {
   noteWant(key: string): void;
   /** Stores the summary if anything in it changed. */
   save(): Promise<void>;
+  /** Brings `cached` up to date after some searches ran, reading again only the few rows every request reads. */
+  again(): Promise<void>;
 }
 
 /**
@@ -269,10 +277,18 @@ async function load(deps: DealDeps, jobs: Job[], want: Which, now: number, sync 
     }
   }
 
-  const cached = new Map<string, CacheRow>([...side, ...light, ...whole]);
-  for (const w of wants) cached.set(w, { key: w, fetchedAt: '', data: null, error: null });
+  const cached = new Map<string, CacheRow>();
+  const fill = (sideRows: Map<string, CacheRow>) => {
+    cached.clear();
+    for (const part of [sideRows, light, whole]) for (const [k, r] of part) cached.set(k, r);
+    for (const w of wants) cached.set(w, { key: w, fetchedAt: '', data: null, error: null });
+  };
+  fill(side);
   return {
     cached,
+    async again() {
+      fill(await rows(cache, sideKeys(deps.sources)));
+    },
     note(row) {
       light.set(row.key, lightOf(row));
       dirty = true;
@@ -304,10 +320,14 @@ function ratesFrom(row: CacheRow | undefined): RatesInfo {
  * `want` false gives the progress only (`deals` is empty); a start date gives that date's deals.
  * `sync` rebuilds the search's saved summary from the answers; a page asks for it once, when it opens.
  */
-export async function dealsView(party: Party, deps: DealDeps, want: Which = true, sync = false): Promise<DealsView> {
+export async function dealsView(party: Party, deps: DealDeps, want: Which = true, sync = false,
+  /** The Party's searches, when the caller has already worked them out. */
+  plan: Plan = jobsFor(party, deps.sources),
+  /** What the caller has already read of the answers. Only for `want` false: it holds no offers. */
+  known?: Loaded): Promise<DealsView> {
   const now = (deps.now?.() ?? new Date()).getTime();
-  const { jobs, starts } = jobsFor(party, deps.sources);
-  const loaded = await load(deps, jobs, want, now, sync);
+  const { jobs, starts } = plan;
+  const loaded = known ?? await load(deps, jobs, want, now, sync);
   const cached = loaded.cached;
   let wants = 0;
   const rates = ratesFrom(cached.get(FX_KEY));
@@ -391,13 +411,17 @@ async function noteOutcome(cache: OfferCache, id: string, limits: SourceLimits, 
 export async function refreshDeals(party: Party, deps: DealDeps, withDeals: Which = true): Promise<DealsView> {
   const nowDate = deps.now?.() ?? new Date();
   const now = nowDate.getTime();
-  const { jobs } = jobsFor(party, deps.sources);
+  const plan = jobsFor(party, deps.sources);
+  const { jobs } = plan;
   // Which searches to run depends only on when each was last answered, not on the offers.
   const loaded = await load(deps, jobs, false, now);
   const cached = loaded.cached;
   const state = states(jobs, cached, now);
+  // The start dates whose deals this request may change, so the page asks again for those only.
+  const changed = new Set<IsoDate>();
 
   if (stateOf(cached.get(FX_KEY), now) === 'pending') {
+    for (const start of plan.starts) changed.add(start); // every price is worked out with the rates
     try {
       await deps.cache.put({ key: FX_KEY, fetchedAt: nowDate.toISOString(), data: await fetchRates(deps.ctx), error: null });
     } catch (e) {
@@ -421,6 +445,7 @@ export async function refreshDeals(party: Party, deps: DealDeps, withDeals: Whic
     const st = row ? stateOf(row, now, j.source.limits) : 'pending';
     if (!row || !(st === 'done' || (st === 'failed' && !j.source.limits))) return true;
     loaded.note(row);
+    changed.add(j.q.start);
     return false;
   });
 
@@ -438,10 +463,13 @@ export async function refreshDeals(party: Party, deps: DealDeps, withDeals: Whic
     }
     await deps.cache.put(row);
     loaded.note(row);
+    changed.add(j.q.start);
     if (limits) await noteOutcome(deps.cache, j.source.id, limits, usage, !!row.error, now);
   }));
   await loaded.save();
-  return dealsView(party, deps, withDeals);
+  if (withDeals === false) await loaded.again();
+  const view = await dealsView(party, deps, withDeals, false, plan, withDeals === false ? loaded : undefined);
+  return { ...view, changed: [...changed] };
 }
 
 export async function findDeal(party: Party, dealId: string, deps: DealDeps): Promise<Deal | null> {
