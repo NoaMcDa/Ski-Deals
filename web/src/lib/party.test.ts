@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { dateRange } from "./dates";
+import { addDays, dateRange, daysBetween } from "./dates";
 import {
   Party, PartyError, priceRange, validateSettings,
   type PartySettings, type TripKind, type TripOption,
@@ -110,6 +110,15 @@ describe("a trip from a start date to an end date", () => {
 });
 
 describe("dates", () => {
+  it("does date sums across months, the same the second time, and refuses a day that does not exist", () => {
+    for (let i = 0; i < 2; i++) {
+      expect(addDays("2027-02-27", 2)).toBe("2027-03-01");
+      expect(addDays("2027-03-01", -1)).toBe("2027-02-28");
+      expect(daysBetween("2027-02-01", "2027-04-30")).toBe(88);
+      expect(() => addDays("2027-02-30", 1)).toThrow(RangeError);
+    }
+  });
+
   it("whitelist and blacklist give free days", () => {
     party.setDates("ben", "whitelist", days(5, 14));
     party.setDates("gal", "blacklist", days(1, 7));

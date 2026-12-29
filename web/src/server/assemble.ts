@@ -130,6 +130,8 @@ export function assembleDeals(
 
   for (const start of starts) {
     const week = batches.filter((b) => b.q.start === start && b.q.nights === settings.tripNights);
+    // The page asks for one start date at a time, so the other dates have nothing to work through.
+    if (!week.length) continue;
     for (const resort of Object.values(RESORTS_BY_ID)) {
       if (settings.destinationCountries.length && !settings.destinationCountries.includes(resort.country)) continue;
       const airport = RESORT_AIRPORT[resort.id];

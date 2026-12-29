@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Party, priceRange } from '../lib';
 import { collectNext, collectPlan, collectResult, dealsView, findDeal, MemoryCache, refreshDeals, type DealDeps } from './deals';
 import { fake, fakeSources } from './fakes';
@@ -60,6 +60,19 @@ describe('live deals', () => {
     const both = ['les-menuires', 'val-thorens'];
     expect(await searched('2027-04-10', '2027-04-17')).toEqual({ asked: both, deals: both });
     expect(await searched('2027-04-17', '2027-04-24')).toEqual({ asked: ['val-thorens'], deals: ['val-thorens'] });
+  });
+
+  it('does not repeat its date sums for every site, so a long window stays inside the time Cloudflare allows', async () => {
+    const { party, deps } = setup({ windowStart: '2027-02-01', windowEnd: '2027-04-30' });
+    const sites = Array.from({ length: 14 }, (_, i) => fake(`site-${i}`, ['les-menuires', 'val-thorens', 'la-plagne', 'livigno'], ['lodging'], 400, 'EUR'));
+    deps.sources = sites;
+    await dealsView(party, deps, false);
+    const sums = vi.spyOn(Date.prototype, 'toISOString');
+    const v = await dealsView(party, deps, false);
+    const count = sums.mock.calls.length;
+    sums.mockRestore();
+    expect(v.jobs.total).toBeGreaterThan(700);
+    expect(count).toBeLessThan(50);
   });
 
   it('builds full per-person prices in shekels from several sites', async () => {

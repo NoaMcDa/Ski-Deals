@@ -11,13 +11,35 @@ export function isIsoDate(value: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
 
+/**
+ * Dates already worked out, both ways. One deals request does thousands of date sums on the same few
+ * hundred days, and Cloudflare's free plan stops a request after 10 ms of computing.
+ */
+const msOf = new Map<IsoDate, number>();
+const isoOf = new Map<number, IsoDate>();
+/** Dates can come from a request, so the memory is emptied before it grows large. */
+const MAX_KNOWN = 5000;
+
 function toMs(d: IsoDate): number {
-  if (!isIsoDate(d)) throw new RangeError(`Not a date: ${d}`);
-  return Date.parse(`${d}T00:00:00Z`);
+  let ms = msOf.get(d);
+  if (ms === undefined) {
+    if (!isIsoDate(d)) throw new RangeError(`Not a date: ${d}`);
+    ms = Date.parse(`${d}T00:00:00Z`);
+    if (msOf.size >= MAX_KNOWN) msOf.clear();
+    msOf.set(d, ms);
+  }
+  return ms;
 }
 
 export function addDays(d: IsoDate, days: number): IsoDate {
-  return new Date(toMs(d) + days * DAY_MS).toISOString().slice(0, 10);
+  const ms = toMs(d) + days * DAY_MS;
+  let iso = isoOf.get(ms);
+  if (iso === undefined) {
+    iso = new Date(ms).toISOString().slice(0, 10);
+    if (isoOf.size >= MAX_KNOWN) isoOf.clear();
+    isoOf.set(ms, iso);
+  }
+  return iso;
 }
 
 export function daysBetween(from: IsoDate, to: IsoDate): number {
